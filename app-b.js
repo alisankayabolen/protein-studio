@@ -1,0 +1,656 @@
+'use strict';
+  /* ----------------------------------------------------------- interfaces */
+  function renderIface() {
+    const b = $('ifaceBody'); b.innerHTML = '';
+    if (!state.chains) { b.appendChild(el('p', 'muted', t('ifaceEmptyNoStruct'))); return; }
+    if (state.chains.size < 2) { b.appendChild(el('p', 'muted', t('singleChain'))); return; }
+    const byChain = new Map();
+    for (const [, h] of state.iface) {
+      if (!byChain.has(h.res.chain)) byChain.set(h.res.chain, []);
+      byChain.get(h.res.chain).push(h);
+    }
+    const ii = el('p', 'small muted'); ii.innerHTML = term('interface', t('ifaceIntro')); b.appendChild(ii);
+    for (const [cid, list] of byChain) {
+      b.appendChild(el('h3', null, t('chainResidues', cid, list.length)));
+      list.sort((a, c) => a.res.resi - c.res.resi);
+      const tt = el('table', 'data');
+      tt.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('nearest') + '</th><th>' + t('contacts') + '</th></tr>';
+      for (const h of list) {
+        const tr = el('tr', 'click');
+        tr.innerHTML = '<td>' + h.res.resn + ' ' + h.res.resi + '</td><td>' + fmt(h.minD, 2) + ' Å</td><td>' + h.partners.size + '</td>';
+        tr.onclick = () => focusResidue(h.res.key);
+        tt.appendChild(tr);
+      }
+      b.appendChild(tt);
+    }
+  }
+
+  /* ------------------------------------------- cleavage-site accessibility */
+  function setupLinker() {
+    const sel = $('lkChain'); sel.innerHTML = '';
+    if (state.chains) {
+      for (const [cid, list] of state.chains) {
+        const aa = list.filter((r) => r.isAA);
+        if (!aa.length) continue;
+        const o = el('option', null, cid + '  (' + aa[0].resi + '–' + aa[aa.length - 1].resi + ')');
+        o.value = cid; sel.appendChild(o);
+      }
+      const first = [...state.chains.values()][0].filter((r) => r.isAA);
+      if (first.length) { $('lkFrom').value = first[0].resi; $('lkTo').value = Math.min(first[first.length - 1].resi, first[0].resi + 7); }
+    }
+    const ps = $('lkPreset');
+    if (!ps.options.length || ps.dataset.lang !== LANG) {
+      ps.innerHTML = ''; ps.dataset.lang = LANG;
+      const o0 = el('option', null, t('ownSequence')); o0.value = ''; ps.appendChild(o0);
+      for (const L of window.LINKER_LIBRARY) {
+        const o = el('option', null, (L[LANG] || L.en) + '  ·  ' + L.seq.length + ' aa');
+        o.value = L.id; ps.appendChild(o);
+      }
+    }
+    const pp = $('lkPartner');
+    if (!pp.options.length || pp.dataset.lang !== LANG) {
+      pp.innerHTML = ''; pp.dataset.lang = LANG;
+      for (const x of PARTNERS) { const o = el('option', null, t('partner_' + x.id) + (x.kDa ? '  ·  ' + x.kDa + ' kDa' : '')); o.value = x.id; pp.appendChild(o); }
+    }
+    $('linkBody').innerHTML = '';
+    renderLinkerProps(); renderFusion();
+  }
+
+  const AA1 = 'ACDEFGHIKLMNPQRSTVWY';
+  function cleanSeq(x) { return (x || '').toUpperCase().replace(/[^A-Z]/g, '').split('').filter((c) => AA1.indexOf(c) >= 0).join(''); }
+
+  // Dimensions of a linker. Extended length uses 3.5 Å per residue; the
+  // random-coil size uses Rg = 2.54·N^0.522 Å (Kohn et al. 2004) with
+  // end-to-end ≈ √6·Rg; a helix rises 1.5 Å per residue.
+  function linkerGeometry(seq) {
+    const n = seq.length;
+    if (!n) return null;
+    const frac = (set) => seq.split('').filter((c) => set.indexOf(c) >= 0).length / n;
+    const gs = frac('GS'), pro = frac('P');
+    const helical = /(EAAAK){2,}/.test(seq);
+    const kind = helical || pro > 0.25 ? 'rigid' : (gs > 0.5 ? 'flex' : 'mid');
+    const rg = 2.54 * Math.pow(n, 0.522);
+    return {
+      n: n, gs: gs, pro: pro, kind: kind,
+      extended: 3.5 * n, helix: 1.5 * n, rg: rg, ree: Math.sqrt(6) * rg,
+      charge: seq.split('').reduce((a, c) => a + ('DE'.indexOf(c) >= 0 ? -1 : 'KR'.indexOf(c) >= 0 ? 1 : 0), 0),
+      reach: (helical || pro > 0.25) ? 1.5 * n : 3.5 * n
+    };
+  }
+
+  function currentLinkerSeq() { return cleanSeq($('lkSeq').value); }
+
+  function renderLinkerProps() {
+    const box = $('lkProps'); box.innerHTML = '';
+    const seq = currentLinkerSeq();
+    const g = linkerGeometry(seq);
+    if (!g) { box.appendChild(el('p', 'muted small', t('noLinkerSeq'))); renderSpan(); return; }
+    const tb = el('table', 'kv');
+    const add = (k, v) => { const tr = el('tr'); const kc = el('td'); kc.innerHTML = k; tr.appendChild(kc); const td = el('td'); td.innerHTML = v; tr.appendChild(td); tb.appendChild(tr); };
+    add(t('length'), g.n + ' aa');
+    add(t('linkerKind'), t(g.kind === 'rigid' ? 'kindRigid' : g.kind === 'flex' ? 'kindFlex' : 'kindMid'));
+    add(term('extended', t('maxExtended')), fmt(g.extended, 0) + ' Å');
+    if (g.kind === 'rigid') add(term('helixrise', t('helixLength')), fmt(g.helix, 0) + ' Å');
+    else add(term('coil', t('typicalEnd')), fmt(g.ree, 0) + ' Å');
+    add(t('glySer'), Math.round(g.gs * 100) + '%  ·  Pro ' + Math.round(g.pro * 100) + '%');
+    add(t('netCharge'), (g.charge > 0 ? '+' : '') + g.charge);
+    box.appendChild(tb);
+
+    // which protease sites the sequence itself carries
+    const hits = (window.PROTEASES || []).filter((pr) => pr.re && pr.re.test(seq));
+    const p2 = el('p', 'small');
+    p2.innerHTML = hits.length
+      ? t('motifsFound') + ': <b>' + hits.map((h) => (h[LANG] || h.en)[0]).join(', ') + '</b>'
+      : '<span class="muted">' + t('noMotifs') + '</span>';
+    box.appendChild(p2);
+    renderSpan(); renderFusion();
+  }
+
+  function renderSpan() {
+    const box = $('lkSpan'); box.innerHTML = '';
+    const g = linkerGeometry(currentLinkerSeq());
+    if (state.sel.length < 2) { box.appendChild(el('p', 'muted small', t('pickTwoResidues'))); return; }
+    const a = state.res.map.get(state.sel[state.sel.length - 2]);
+    const b = state.res.map.get(state.sel[state.sel.length - 1]);
+    if (!a || !b || !a.atoms.CA || !b.atoms.CA) { box.appendChild(el('p', 'muted small', t('pickTwoResidues'))); return; }
+    const d = P.dist(a.atoms.CA, b.atoms.CA);
+    const p = el('p', 'small');
+    let line = t('betweenRes', a.resn + a.resi + (state.chains.size > 1 ? ' ' + a.chain : ''),
+      b.resn + b.resi + (state.chains.size > 1 ? ' ' + b.chain : ''), fmt(d, 1));
+    if (g) {
+      let verd, cls;
+      if (d > g.reach) { cls = 'bad'; verd = t('tooShort', Math.ceil(d / 3.5)); }
+      else if (d > 0.8 * g.reach) { cls = ''; verd = t('taut'); }
+      else { cls = 'good'; verd = t('spansWell'); }
+      line += ' <span class="pill ' + cls + '">' + verd + '</span>';
+    }
+    p.innerHTML = line;
+    box.appendChild(p);
+  }
+
+
+  // Show the chosen stretch before any number is computed, so you can see
+  // whether it is a sensible place to cut or to insert something.
+  function showRange(zoom) {
+    if (!state.chains) return;
+    const cid = $('lkChain').value;
+    const a = parseInt($('lkFrom').value, 10), z = parseInt($('lkTo').value, 10);
+    if (!isFinite(a) || !isFinite(z) || z < a) { state.rangeHi = null; applyStyle(); return; }
+    state.rangeHi = { chain: cid, from: a, to: z };
+    applyStyle();
+    if (zoom !== false && state.viewer) {
+      const rr = (state.chains.get(cid) || []).filter((r) => r.isAA && r.resi >= a && r.resi <= z);
+      if (rr.length) { state.viewer.zoomTo({ chain: cid, resi: rr.map((r) => r.resi) }); state.viewer.render(); }
+    }
+  }
+
+  /* ----------------------------------------------------------- fusion fit */
+  // Partner sizes as a radius from mass, the same relation used for proteases.
+  const PARTNERS = [
+    { id: 'none', kDa: 0 },
+    { id: 'tag', kDa: 1.5 },
+    { id: 'minibinder', kDa: 12 },
+    { id: 'gfp', kDa: 27 },
+    { id: 'cas9', kDa: 160 }
+  ];
+
+  function fusionScore(r, partner, geo) {
+    const R = enzymeRadius(partner.kDa);
+    const bur = burialOf(r);
+    const exposure = bur.rel == null ? 0 : Math.min(1, bur.rel / 0.35);
+
+    // how loop-like and how mobile the neighbourhood is
+    const chain = state.chains.get(r.chain) || [];
+    const near = chain.filter((x) => x.isAA && Math.abs(x.resi - r.resi) <= 3);
+    const loop = near.filter((x) => (state.ss.get(x.key) || 'C') === 'C').length / Math.max(1, near.length);
+    let soft = loop;
+    if (state.isAF) soft = 0.5 * loop + 0.5 * Math.min(1, Math.max(0, (85 - r.bmean) / 35));
+
+    const aa = chain.filter((x) => x.isAA);
+    const fromEnd = Math.min(Math.abs(r.resi - aa[0].resi), Math.abs(aa[aa.length - 1].resi - r.resi));
+    const terminal = fromEnd <= 5 ? 1 : fromEnd <= 15 ? 0.7 : 0.45;
+
+    const probe = Math.min(R, 12);
+    const open = P.atomSASA(r.list, state.grid, Math.max(5, probe)).total;
+    const room = Math.min(1, open / (probe >= 10 ? 120 : 80));
+
+    const reach = geo ? geo.reach : 0;
+    const needed = R + 5;
+    const span = !geo ? 0 : Math.min(1, reach / needed);
+
+    const score = 100 * (0.30 * exposure + 0.20 * soft + 0.15 * terminal + 0.20 * room + 0.15 * span);
+    return { R: R, score: score, exposure: exposure, soft: soft, terminal: terminal, room: room, span: span,
+             rel: bur.rel, loop: loop, open: open, needed: needed, reach: reach, fromEnd: fromEnd };
+  }
+
+  // A drawing to scale: the host, the attachment point, the linker and the
+  // partner. It shows sizes and distances, not a predicted structure.
+  function fusionDiagram(hostRes, f, geo) {
+    const hostR = enzymeRadius(state.res.order.filter((x) => x.isAA).length * 0.11);
+    const linkLen = geo ? geo.reach : 0;
+    const total = hostR * 2 + linkLen + f.R * 2 + 20;
+    const W = 320, scale = Math.min(1.6, (W - 20) / Math.max(total, 1));
+    const hr = hostR * scale, pr = f.R * scale, ll = linkLen * scale;
+    const H = Math.max(hr, pr) * 2 + 54;
+    const cy = Math.max(hr, pr) + 16;
+    const x1 = 12 + hr, x2 = x1 + hr + ll + pr;
+    const esc = (x) => String(Math.round(x * 10) / 10);
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" font-size="10" font-family="sans-serif">' +
+      '<circle cx="' + esc(x1) + '" cy="' + esc(cy) + '" r="' + esc(hr) + '" fill="#3f6fc4" fill-opacity=".18" stroke="#3f6fc4"/>' +
+      '<circle cx="' + esc(x2) + '" cy="' + esc(cy) + '" r="' + esc(pr) + '" fill="#c2318f" fill-opacity=".18" stroke="#c2318f"/>' +
+      '<path d="M' + esc(x1 + hr) + ' ' + esc(cy) + ' q' + esc(ll / 2) + ' -' + esc(Math.min(26, ll / 2 + 6)) + ' ' + esc(ll) + ' 0" fill="none" stroke="#00b894" stroke-width="2.5"/>' +
+      '<text x="' + esc(x1) + '" y="' + esc(cy + 4) + '" text-anchor="middle" fill="currentColor">' + t('host') + '</text>' +
+      '<text x="' + esc(x2) + '" y="' + esc(cy + 4) + '" text-anchor="middle" fill="currentColor">' + t('partnerLbl') + '</text>' +
+      '<text x="' + esc(x1 + hr + ll / 2) + '" y="' + esc(cy - Math.min(30, ll / 2 + 10)) + '" text-anchor="middle" fill="#00b894">' +
+      (geo ? geo.n + ' aa · ' + Math.round(linkLen) + ' Å' : '—') + '</text>' +
+      '<text x="' + esc(x2) + '" y="' + esc(cy + pr + 14) + '" text-anchor="middle" fill="#c2318f">r ≈ ' + Math.round(f.R) + ' Å</text>' +
+      '<line x1="12" y1="' + esc(H - 8) + '" x2="' + esc(12 + 20 * scale) + '" y2="' + esc(H - 8) + '" stroke="currentColor"/>' +
+      '<text x="' + esc(14 + 20 * scale) + '" y="' + esc(H - 5) + '" fill="currentColor">20 Å</text></svg>';
+  }
+
+  function renderFusion() {
+    const box = $('lkFusion'); if (!box) return;
+    box.innerHTML = '';
+    const pid = $('lkPartner').value;
+    const partner = PARTNERS.find((x) => x.id === pid);
+    if (!partner || partner.id === 'none') return;
+    const r = state.focus && state.res ? state.res.map.get(state.focus) : null;
+    if (!r || !r.isAA) { box.appendChild(el('p', 'muted small', t('pickAttachPoint'))); return; }
+    const geo = linkerGeometry(currentLinkerSeq());
+    const f = fusionScore(r, partner, geo);
+
+    const head = el('p', 'small');
+    const cls = f.score >= 65 ? 'good' : f.score >= 40 ? '' : 'bad';
+    head.innerHTML = '<span class="pill ' + cls + '">' + Math.round(f.score) + ' / 100</span> ' +
+      t('atResidue', r.resn + r.resi + (state.chains.size > 1 ? ' ' + r.chain : ''));
+    box.appendChild(head);
+    const fig = el('div', 'figbox'); fig.innerHTML = fusionDiagram(r, f, geo); box.appendChild(fig);
+
+    const tb = el('table', 'kv');
+    const add = (k, v) => { const tr = el('tr'); const kc = el('td'); kc.innerHTML = k; tr.appendChild(kc); const td = el('td'); td.innerHTML = v; tr.appendChild(td); tb.appendChild(tr); };
+    const bar = (x) => '<span class="pill ' + (x >= 0.66 ? 'good' : x >= 0.4 ? '' : 'bad') + '">' + Math.round(x * 100) + '%</span>';
+    add(term('burialstate', t('fExposure')), bar(f.exposure) + ' · ' + (f.rel == null ? '—' : Math.round(f.rel * 100) + '% ' + t('relative')));
+    add(term('ss', t('fFlex')), bar(f.soft) + ' · ' + t('loopFraction') + ' ' + Math.round(f.loop * 100) + '%');
+    add(t('fTerminal'), bar(f.terminal) + ' · ' + t('fromTerminus', f.fromEnd));
+    add(term('probe', t('fRoom')), bar(f.room) + ' · ' + fmt(f.open, 0) + ' Å²');
+    add(term('extended', t('fReach')), bar(f.span) + ' · ' + fmt(f.reach, 0) + ' / ' + fmt(f.needed, 0) + ' Å');
+    box.appendChild(tb);
+
+    const advice = [];
+    if (f.rel != null && f.rel < 0.25) advice.push(t('advBuried'));
+    if (f.loop < 0.5) advice.push(t('advStructured'));
+    if (f.span < 1) advice.push(t('advShort', Math.ceil((f.needed - f.reach) / 3.5)));
+    if (f.room < 0.4) advice.push(t('advCrowded'));
+    if (!advice.length) advice.push(t('advGood'));
+    const ul = el('p', 'small'); ul.innerHTML = advice.join('<br>');
+    box.appendChild(ul);
+    box.appendChild(el('p', 'note', t('fusionNote')));
+  }
+
+  /* --------------------------------------------------- protease geometry */
+  // R(nm) = 0.066·M^(1/3) is the radius of a sphere of the same volume as a
+  // protein of mass M (Erickson 2009). It is a size, not a shape.
+  function enzymeRadius(kDa) { return 0.66 * Math.pow(kDa * 1000, 1 / 3); }
+
+  // How reachable the site is for an object the size of this enzyme. Free
+  // volume in a 20 Å sphere turned out to be useless on a small protein, where
+  // most of that sphere is empty whatever the site: what discriminates is
+  // whether a probe of protein size can touch the site at all.
+  function proteaseTable(site, rangeSeq, linkerSeq, res) {
+    // the median over the window, not the mean: a protease has to engage the
+    // whole stretch, so one open residue must not carry a closed site
+    const med = (xs) => { const v = xs.slice().sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
+    const s5 = med(res.map((r) => P.atomSASA(r.list, state.grid, 5.0).total));
+    const s12 = med(res.map((r) => P.atomSASA(r.list, state.grid, 12.0).total));
+    const wrap = el('div');
+    const tb = el('table', 'data');
+    tb.innerHTML = '<tr><th>' + t('protease') + '</th><th>' + t('motif') + '</th><th>' + t('sizeLbl') +
+      '</th><th>' + t('reachLbl') + '</th><th>' + t('verdictLbl') + '</th></tr>';
+    for (const pr of (window.PROTEASES || [])) {
+      const nm = (pr[LANG] || pr.en);
+      const R = enzymeRadius(pr.kDa);
+      const big = R >= 20;               // a domain-sized enzyme needs more room
+      const open = big ? s12 : s5;
+      // thresholds measured over 409 residues of adenylate kinase and HIV
+      // protease: exposed residues sit near 90 Å² at 5 Å and 120 Å² at 12 Å,
+      // while buried ones are almost always zero
+      const room = open >= (big ? 120 : 80) ? 2 : open >= (big ? 30 : 20) ? 1 : 0;
+      const hit = pr.re ? (pr.re.test(linkerSeq) || pr.re.test(rangeSeq)) : false;
+      let verd, cls;
+      if (!pr.re) { verd = t('needsDomain'); cls = ''; }
+      else if (!hit) { verd = t('noSiteHere'); cls = ''; }
+      else if (room === 2) { verd = t('canReach'); cls = 'good'; }
+      else if (room === 1) { verd = t('tight'); cls = ''; }
+      else { verd = t('cannotReach'); cls = 'bad'; }
+      const tr = el('tr', 'click');
+      tr.innerHTML = '<td>' + nm[0] + '</td><td class="mono">' + (pr.motif || '—') + (pr.motif ? ' ' + pr.cut : '') +
+        (hit ? ' <span class="pill good">✓</span>' : '') + '</td><td>' + pr.kDa + ' kDa · r≈' + fmt(R, 0) + ' Å</td>' +
+        '<td>' + fmt(open, 0) + ' Å²</td><td><span class="pill ' + cls + '">' + verd + '</span></td>';
+      tr.onclick = () => showTerm(nm[0], nm[1], null);
+      tb.appendChild(tr);
+    }
+    wrap.appendChild(tb);
+    wrap.appendChild(el('p', 'note', t('proteaseNote')));
+    return wrap;
+  }
+
+  function verdict(v, good, mid) {
+    if (v >= good) return '  <span class="pill good">' + t('good') + '</span>';
+    if (v >= mid) return '  <span class="pill">' + t('borderlineShort') + '</span>';
+    return '  <span class="pill bad">' + t('weak') + '</span>';
+  }
+
+  function renderLinker() {
+    if (!state.chains) return;
+    const cid = $('lkChain').value;
+    const a = parseInt($('lkFrom').value, 10), z = parseInt($('lkTo').value, 10);
+    const body = $('linkBody'); body.innerHTML = '';
+    if (!isFinite(a) || !isFinite(z) || z < a) { body.appendChild(el('p', 'muted', t('badRange'))); return; }
+    const list = (state.chains.get(cid) || []).filter((r) => r.isAA && r.resi >= a && r.resi <= z);
+    if (!list.length) { body.appendChild(el('p', 'muted', t('noAAinRange'))); return; }
+    busy(true);
+    setTimeout(() => {
+      const rows = list.map((r) => {
+        const bur = burialOf(r), ca = r.atoms.CA || r.list[0].xyz;
+        return {
+          r, rel: bur.rel,
+          big5: P.atomSASA(r.list, state.grid, 5.0).total,
+          big10: P.atomSASA(r.list, state.grid, 10.0).total,
+          ff: P.freeFraction(ca, state.grid, 12),
+          ss: state.ss.get(r.key) || 'C'
+        };
+      });
+      const mean = (f) => rows.reduce((s, x) => s + f(x), 0) / rows.length;
+      const mRel = mean((x) => x.rel || 0), mFF = mean((x) => x.ff);
+      const m5 = mean((x) => x.big5), m10 = mean((x) => x.big10);
+      const loopFrac = rows.filter((x) => x.ss === 'C').length / rows.length;
+      const mB = mean((x) => x.r.bmean);
+      const score = [mRel >= 0.30, m5 >= 120, m10 >= 200, mFF >= 0.78, loopFrac >= 0.6].filter(Boolean).length;
+
+      body.appendChild(el('h3', null, t('summaryFor', cid, a, z)));
+      const head = el('p', 'small');
+      head.innerHTML = score >= 4
+        ? '<span class="pill good">' + t('accessibleLooks') + '</span> — ' + t('ofFive', score)
+        : score >= 2
+          ? '<span class="pill">' + t('borderlineV') + '</span> — ' + t('ofFive', score) + ' ' + t('extendHint')
+          : '<span class="pill bad">' + t('poorAccess') + '</span> — ' + t('ofFive', score) + ' ' + t('proteaseNoFit');
+      body.appendChild(head);
+
+      const tb = el('table', 'kv');
+      const add = (k, v) => { const tr = el('tr'); const kc = el('td'); kc.innerHTML = k; tr.appendChild(kc); const td = el('td'); td.innerHTML = v; tr.appendChild(td); tb.appendChild(tr); };
+      add(term('probe', t('waterProbe')), Math.round(mRel * 100) + '%' + verdict(mRel, 0.30, 0.15));
+      add(term('probe', t('proteinProbe')), fmt(m5, 0) + ' Å²' + verdict(m5, 120, 40));
+      add(term('probe', t('domainProbe')), fmt(m10, 0) + ' Å²' + verdict(m10, 200, 50));
+      add(term('probe', t('freeVolume')), Math.round(mFF * 100) + '%' + verdict(mFF, 0.78, 0.68));
+      add(term('ss', t('loopFraction')), Math.round(loopFrac * 100) + '%' + verdict(loopFrac, 0.6, 0.3));
+      add(state.isAF ? term('plddt', t('meanPlddt')) : term('bfactor', t('meanB')), fmt(mB, 1) +
+        (state.isAF ? (mB < 60 ? '  <span class="pill good">' + t('disorderedGood') + '</span>' : mB > 85 ? '  <span class="pill bad">' + t('rigidBad') + '</span>' : '') : ''));
+      body.appendChild(tb);
+
+      body.appendChild(el('h3', null, t('perResidueLbl')));
+      const tt = el('table', 'data');
+      tt.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('water') + '</th><th>5 Å</th><th>10 Å</th><th>' + t('free') + '</th><th>' + t('ssShort') + '</th></tr>';
+      for (const x of rows) {
+        const tr = el('tr', 'click');
+        tr.innerHTML = '<td>' + x.r.resn + ' ' + x.r.resi + '</td><td>' + (x.rel == null ? '—' : Math.round(x.rel * 100) + '%') +
+          '</td><td>' + fmt(x.big5, 0) + '</td><td>' + fmt(x.big10, 0) + '</td><td>' + Math.round(x.ff * 100) + '%</td><td>' +
+          t({ H: 'helix', E: 'sheet', C: 'coil' }[x.ss]) + '</td>';
+        tr.onclick = () => focusResidue(x.r.key);
+        tt.appendChild(tr);
+      }
+      body.appendChild(tt);
+      // can a protease of each size actually get here?
+      const mid = rows[Math.floor(rows.length / 2)].r;
+      const site = mid.atoms.CA || mid.list[0].xyz;
+      const rangeSeq = rows.map((x) => x.r.one).join('');
+      body.appendChild(el('h3', null, t('whichProtease')));
+      body.appendChild(proteaseTable(site, rangeSeq, currentLinkerSeq(), list));
+      body.appendChild(el('p', 'note', t('linkNote')));
+      busy(false);
+    }, 10);
+  }
+
+  /* --------------------------------------------------------------- remote */
+  const NET = {
+    async json(url) { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); },
+    async text(url) { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }
+  };
+  const ACC_RE = /^[OPQ][0-9][A-Z0-9]{3}[0-9]$|^[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2}$/i;
+  const PDB_RE = /^[0-9][A-Za-z0-9]{3}$/;
+  const INSIDE_CLAUDE = typeof window.claude !== 'undefined';
+
+  function netError(e) {
+    const offline = /Failed to fetch|NetworkError|load failed/i.test(e.message || '');
+    banner(offline ? t(INSIDE_CLAUDE ? 'netInside' : 'netOutside') : t('accessError', e.message), true);
+  }
+
+  // UniProt's own ordering buried human APOE under a dozen other mammals, so
+  // ask for a wide set and rank it here: an exact gene match first, then the
+  // organisms this is usually used for.
+  const ORG_RANK = { 'Homo sapiens': 6, 'Mus musculus': 5, 'Rattus norvegicus': 4, 'Danio rerio': 2, 'Drosophila melanogaster': 2, 'Caenorhabditis elegans': 2, 'Saccharomyces cerevisiae': 2, 'Escherichia coli': 1.5 };
+  function rankHits(hits, q) {
+    const Q = q.trim().toLowerCase();
+    for (const h of hits) {
+      let sc = 0;
+      const g = (h.gene || '').toLowerCase(), n = (h.name || '').toLowerCase();
+      if (g === Q) sc += 10;
+      else if (g.indexOf(Q) === 0) sc += 5;
+      if (n === Q) sc += 6; else if (n.indexOf(Q) === 0) sc += 2;
+      sc += ORG_RANK[h.org] || 0;
+      h.score = sc;
+    }
+    hits.sort((a, b) => b.score - a.score);
+    return hits;
+  }
+
+  async function doSearch(q) {
+    q = (q || '').trim(); if (!q) return;
+    busy(true); banner(t('searching', q));
+    try {
+      if (PDB_RE.test(q)) { await loadPDBID(q.toUpperCase()); return; }
+      if (ACC_RE.test(q)) { await loadAlphaFold(q.toUpperCase()); return; }
+      const url = 'https://rest.uniprot.org/uniprotkb/search?query=' + encodeURIComponent(q + ' AND reviewed:true') +
+        '&fields=accession,id,protein_name,gene_names,organism_name,length&size=100&format=json';
+      const d = await NET.json(url);
+      let hits = (d.results || []).map((r) => ({
+        acc: r.primaryAccession,
+        name: (((r.proteinDescription || {}).recommendedName || {}).fullName || {}).value || r.uniProtkbId,
+        gene: ((r.genes || [])[0] || {}).geneName ? r.genes[0].geneName.value : '',
+        org: (r.organism || {}).scientificName || '', len: (r.sequence || {}).length
+      }));
+      if (!hits.length) { banner(t('noResults', q), true); busy(false); return; }
+      hits = rankHits(hits, q);
+      if (hits.length === 1) { await loadAlphaFold(hits[0].acc, hits[0]); return; }
+      showPicker(hits, q); busy(false); banner('');
+    } catch (e) { busy(false); netError(e); }
+  }
+
+  let pickerHits = [], pickerFilter = 'all';
+  function showPicker(hits, q) {
+    pickerHits = hits; pickerFilter = 'all';
+    $('pickTitle').textContent = t('whichRecordFor', q, hits.length);
+    drawPicker();
+    $('pickDlg').showModal();
+  }
+  function drawPicker() {
+    const chips = $('pickFilter'); chips.innerHTML = '';
+    const counts = {
+      all: pickerHits.length,
+      human: pickerHits.filter((h) => h.org === 'Homo sapiens').length,
+      mouse: pickerHits.filter((h) => h.org === 'Mus musculus').length
+    };
+    for (const k of ['all', 'human', 'mouse']) {
+      if (k !== 'all' && !counts[k]) continue;
+      const c = el('button', 'chip' + (pickerFilter === k ? ' on' : ''), t('filt_' + k) + ' (' + counts[k] + ')');
+      c.onclick = () => { pickerFilter = k; drawPicker(); };
+      chips.appendChild(c);
+    }
+    const list = $('pickList'); list.innerHTML = '';
+    const shown = pickerHits.filter((h) => pickerFilter === 'all' ||
+      (pickerFilter === 'human' && h.org === 'Homo sapiens') ||
+      (pickerFilter === 'mouse' && h.org === 'Mus musculus')).slice(0, 40);
+    for (const h of shown) {
+      const d = el('div', 'hit');
+      d.innerHTML = '<b>' + (h.gene || h.acc) + '</b> — ' + h.name + '<br><span class="muted small">' +
+        h.acc + '  ·  ' + h.org + (h.len ? '  ·  ' + h.len + ' aa' : '') + '</span>';
+      d.onclick = () => { $('pickDlg').close(); loadAlphaFold(h.acc, h); };
+      list.appendChild(d);
+    }
+    if (!shown.length) list.appendChild(el('p', 'muted small', t('noneForFilter')));
+  }
+
+  async function loadAlphaFold(acc, hit) {
+    busy(true); banner(t('afLoading', acc));
+    try {
+      let url = null, meta = { accession: acc, source: 'alphafold', sourceLabel: 'AlphaFold DB (EMBL-EBI)' };
+      try {
+        const d = await NET.json('https://alphafold.ebi.ac.uk/api/prediction/' + acc);
+        const e = Array.isArray(d) ? d[0] : d;
+        if (e) {
+          url = e.pdbUrl || e.cifUrl;
+          meta.title = (e.uniprotDescription || '') + (e.gene ? '  (' + e.gene + ')' : '');
+          meta.sourceLabel = 'AlphaFold DB v' + (e.latestVersion || '?') + ' · EMBL-EBI';
+        }
+      } catch (_) { }
+      if (!url) url = 'https://alphafold.ebi.ac.uk/files/AF-' + acc + '-F1-model_v4.pdb';
+      const txt = await NET.text(url);
+      if (hit && !meta.title) meta.title = hit.name + (hit.gene ? '  (' + hit.gene + ')' : '');
+      ingest(txt, meta);
+    } catch (e) { netError(e); }
+    busy(false);
+  }
+
+  async function loadPDBID(id) {
+    busy(true); banner(t('pdbLoading', id));
+    try { ingest(await NET.text('https://files.rcsb.org/download/' + id + '.pdb'), { accession: id, source: 'pdb', sourceLabel: 'RCSB PDB', title: id }); }
+    catch (e) { netError(e); }
+    busy(false);
+  }
+
+  /* ----------------------------------------------------------------- tabs */
+  function currentTab() { const b = document.querySelector('#tabs button.on'); return b ? b.dataset.tab : 'info'; }
+  function selectTab(name) {
+    for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
+    for (const d of document.querySelectorAll('.tabbody')) d.hidden = d.id !== 'tab-' + name;
+  }
+  // A hetero group is a "residue" only because the PDB format calls every
+  // group one; the tab says Ligand while one is in focus.
+  function retitleResidueTab() {
+    const r = state.focus && state.res ? state.res.map.get(state.focus) : null;
+    const b = document.querySelector('#tabs button[data-tab="res"]');
+    if (b) b.textContent = (r && r.het) ? t('tabLigand') : t('tabRes');
+  }
+
+  /* --------------------------------------------------------- panel height */
+  // The panel is a sheet: drag the grip to size it, or tap to snap between a
+  // small and a normal viewer.
+  const SMALL_H = 130;
+  let normalH = 0, dragging = null;
+
+  function viewerH() { return $('viewerWrap').getBoundingClientRect().height; }
+  function setViewerH(px, animate) {
+    const w = $('viewerWrap');
+    w.style.transition = animate ? 'height .18s ease' : 'none';
+    w.style.height = Math.round(px) + 'px';
+    if (state.viewer) {
+      if (animate) setTimeout(() => { state.viewer.resize(); state.viewer.render(); }, 200);
+      else { state.viewer.resize(); state.viewer.render(); }
+    }
+  }
+  function toggleSheet() {
+    if (!normalH) normalH = Math.round(window.innerHeight * 0.46);
+    const h = viewerH();
+    setViewerH(h > SMALL_H + 30 ? SMALL_H : normalH, true);
+  }
+  function bindGrip() {
+    const g = $('grip');
+    g.addEventListener('pointerdown', (e) => {
+      if (!normalH) normalH = Math.round(viewerH() || window.innerHeight * 0.46);
+      dragging = { y: e.clientY, h: viewerH(), moved: 0 };
+      g.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    g.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      // pulling the grip up grows the panel, so the viewer above it shrinks
+      const dy = e.clientY - dragging.y;
+      dragging.moved = Math.max(dragging.moved, Math.abs(dy));
+      const lo = 90, hi = Math.max(lo + 40, window.innerHeight * 0.72);
+      setViewerH(Math.min(hi, Math.max(lo, dragging.h + dy)), false);
+    });
+    const end = (e) => {
+      if (!dragging) return;
+      const tap = dragging.moved < 6;
+      dragging = null;
+      try { g.releasePointerCapture(e.pointerId); } catch (_) { }
+      if (tap) toggleSheet();
+      else if (viewerH() > SMALL_H + 30) normalH = viewerH();
+    };
+    g.addEventListener('pointerup', end);
+    g.addEventListener('pointercancel', end);
+  }
+
+  /* ------------------------------------------------------------ about box */
+  function aboutHTML() {
+    const prov = (window.ROTAMER_DATA || {}).provenance || {}, v = prov.validation || {};
+    return '<h3>' + t('aboutSources') + '</h3><p class="small">' + t('aboutSourcesTxt') + '</p>' +
+      '<h3>' + t('aboutMut') + '</h3><p class="small">' + t('aboutMutTxt', prov.geometrySource || '') + '</p>' +
+      '<p class="small">' + t('aboutValid', fmt(v.rebuild_own_chi_mean_rmsd_A, 3), fmt(v.rebuild_own_chi_median_rmsd_A, 3),
+        fmt(v.chi1_recovery_clash_scoring_pct, 1), v.n_residues_tested || '—') + '</p>' +
+      '<h3>' + t('aboutSurf') + '</h3><p class="small">' + t('aboutSurfTxt') + '</p>' +
+      '<h3>' + t('aboutNot') + '</h3><p class="small">' + t('aboutNotTxt') + '</p>';
+  }
+
+  /* ------------------------------------------------------------- bindings */
+  function openLoad() {
+    const dl = $('demoList'); dl.innerHTML = ''; dl.appendChild(demoButtons());
+    closeMenu(); $('loadDlg').showModal();
+  }
+  function closeMenu() { $('menu').hidden = true; $('menuBtn').setAttribute('aria-expanded', 'false'); }
+
+  function bind() {
+    $('searchForm').addEventListener('submit', (e) => { e.preventDefault(); closeMenu(); doSearch($('q').value); });
+    $('menuBtn').onclick = (e) => {
+      e.stopPropagation();
+      const m = $('menu'); m.hidden = !m.hidden;
+      $('menuBtn').setAttribute('aria-expanded', m.hidden ? 'false' : 'true');
+    };
+    document.addEventListener('click', (e) => { if (!$('menu').hidden && !$('menu').contains(e.target)) closeMenu(); });
+    for (const b of document.querySelectorAll('#menu button')) {
+      b.onclick = () => {
+        if (b.dataset.lang) { setLang(b.dataset.lang); return; }
+        const a = b.dataset.act;
+        if (a === 'load' || a === 'examples') openLoad();
+        else if (a === 'close') { closeMenu(); closeStructure(); }
+        else if (a === 'about') { closeMenu(); $('aboutBody').innerHTML = aboutHTML(); $('aboutDlg').showModal(); }
+      };
+    }
+    $('loadClose').onclick = () => $('loadDlg').close();
+    $('pickClose').onclick = () => $('pickDlg').close();
+    $('aboutClose').onclick = () => $('aboutDlg').close();
+    $('termClose').onclick = () => $('termDlg').close();
+    document.addEventListener('click', (e) => {
+      const el2 = e.target.closest && e.target.closest('.term');
+      if (!el2) return;
+      const g = (window.GLOSSARY || {})[el2.dataset.term];
+      if (!g) return;
+      const pair = g[LANG] || g.en;
+      showTerm(pair[0], pair[1], g.fig, g.use ? (LANG === 'tr' ? g.use[0] : g.use[1]) : null);
+    });
+    $('fileIn').onchange = (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => { $('loadDlg').close(); ingest(String(rd.result), { title: f.name, sourceLabel: t('uploadedFile', f.name) }); };
+      rd.readAsText(f);
+    };
+    $('pasteGo').onclick = () => {
+      const x = $('pasteIn').value;
+      if (x.trim()) { $('loadDlg').close(); ingest(x, { sourceLabel: t('pastedText') }); }
+    };
+    for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => selectTab(b.dataset.tab);
+    $('colorMode').onchange = () => applyStyle();
+    $('showSurf').onchange = () => applyStyle();
+    $('resetView').onclick = () => { if (state.viewer) { state.viewer.zoomTo(); state.viewer.render(); } };
+    $('lkGo').onclick = () => renderLinker();
+    $('lkPreset').onchange = () => {
+      const L = (window.LINKER_LIBRARY || []).find((x) => x.id === $('lkPreset').value);
+      if (L) { $('lkSeq').value = L.seq; renderLinkerProps(); }
+    };
+    $('lkSeq').oninput = () => renderLinkerProps();
+    $('lkShow').onclick = () => showRange(true);
+    for (const id of ['lkChain', 'lkFrom', 'lkTo']) $(id).addEventListener('change', () => showRange(false));
+    $('lkPartner').onchange = () => renderFusion();
+    bindGrip();
+    const vw = $('viewer');
+    vw.addEventListener('pointerdown', () => { pickedThisClick = false; });
+    // 3Dmol picks atoms only, so a tap that lands on a label is a miss; catch
+    // it here and send it to the residue the label belongs to.
+    vw.addEventListener('click', (ev) => {
+      setTimeout(() => {
+        if (pickedThisClick) { pickedThisClick = false; return; }
+        if (!state.viewer || !labelAnchors.length || !state.viewer.modelToScreen) return;
+        const rect = vw.getBoundingClientRect();
+        const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+        let best = null;
+        for (const la of labelAnchors) {
+          let s = null;
+          try { s = state.viewer.modelToScreen({ x: la.xyz[0], y: la.xyz[1], z: la.xyz[2] }); } catch (_) { }
+          if (!s) continue;
+          const d = Math.hypot(s.x - x, s.y - y);
+          if (d < 36 && (!best || d < best.d)) best = { d: d, key: la.key };
+        }
+        if (best) toggleResidue(best.key);
+      }, 0);
+    });
+    window.addEventListener('resize', () => { if (state.viewer) state.viewer.resize(); });
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    if (mq.addEventListener) mq.addEventListener('change', () => {
+      if (state.viewer) { state.viewer.setBackgroundColor(getBg()); state.viewer.render(); }
+    });
+  }
+
+  window.__PS = state;
+  applyStaticText();
+  bind();
+  showWelcome();
+  banner(t('welcome'));
