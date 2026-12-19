@@ -1,0 +1,215 @@
+:root{
+  --bg:#ffffff; --fg:#191919; --muted:#6b6b6b; --line:#e4e4e4;
+  --accent:#2f6fd0; --warn:#c2451f; --ok:#1d7a4c; --soft:#f6f6f6;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#191919; --fg:#efefef; --muted:#9a9a9a; --line:#333; --soft:#232323;
+         --accent:#6ea4ef; --warn:#e8795a; --ok:#59c391; }
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; background:var(--bg); color:var(--fg);
+  font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  display:flex; flex-direction:column; overscroll-behavior:none;
+}
+
+/* ---- header ---- */
+#top{display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); flex:0 0 auto}
+.brand{font-weight:600; letter-spacing:-.01em; white-space:nowrap}
+#searchForm{display:flex; gap:6px; flex:1 1 auto; min-width:0}
+#q{flex:1 1 auto; min-width:0; padding:9px 11px; border:1px solid var(--line); border-radius:9px;
+   background:var(--bg); color:var(--fg); font-size:16px}
+#q:focus{outline:2px solid var(--accent); outline-offset:-1px}
+
+button{font:inherit; font-size:15px; padding:9px 13px; border-radius:9px; border:1px solid var(--line);
+       background:var(--fg); color:var(--bg); cursor:pointer}
+button.ghost{background:transparent; color:var(--fg)}
+button.sm{padding:5px 9px; font-size:13px}
+button:disabled{opacity:.45; cursor:default}
+button.linklike{background:none;border:none;color:var(--muted);text-decoration:underline;padding:0;font-size:13px}
+
+/* ---- layout ---- */
+main{flex:1 1 auto; display:flex; flex-direction:column; min-height:0}
+#viewerWrap{position:relative; flex:0 0 auto; height:46vh; min-height:240px; background:var(--soft);
+            border-bottom:1px solid var(--line)}
+#viewer{position:absolute; inset:0; touch-action:none}
+#viewerBusy{position:absolute; inset:0; display:grid; place-items:center; background:rgba(128,128,128,.12)}
+/* the hidden attribute must win: an author display rule would otherwise keep
+   this overlay on top of the viewer and swallow every touch */
+#viewerBusy[hidden]{display:none}
+[hidden]{display:none !important}
+.spin{width:26px;height:26px;border:3px solid var(--muted);border-top-color:transparent;border-radius:50%;
+      animation:sp .8s linear infinite;display:block}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+#viewTools{position:absolute; left:8px; bottom:8px; display:flex; gap:6px; align-items:center; flex-wrap:wrap}
+#viewTools select{font:inherit; font-size:13px; padding:5px 7px; border-radius:8px;
+                  border:1px solid var(--line); background:var(--bg); color:var(--fg)}
+.chk{font-size:13px; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:5px 8px;
+     display:inline-flex; gap:5px; align-items:center}
+.legend{position:absolute; right:8px; top:8px; background:var(--bg); border:1px solid var(--line);
+        border-radius:8px; padding:6px 8px; font-size:12px; max-width:48%; display:none}
+.legend.on{display:block}
+.legend .k{display:flex; align-items:center; gap:6px; white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:2px;flex:0 0 auto}
+
+/* ---- sequence strip ---- */
+#seqStrip{flex:0 0 auto; border-bottom:1px solid var(--line); overflow-x:auto; padding:6px 10px; background:var(--bg)}
+.seqrow{display:flex; align-items:center; gap:8px; margin:3px 0}
+.seqrow .cid{font-size:12px; color:var(--muted); position:sticky; left:0; background:var(--bg); padding-right:4px}
+.seqrow .cells{display:flex}
+.cell{font:12px/1 var(--mono); width:13px; height:22px; display:grid; place-items:center;
+      border-radius:3px; cursor:pointer; user-select:none}
+.cell:hover{outline:1px solid var(--accent)}
+.cell.sel{background:var(--accent); color:#fff}
+.cell.iface{box-shadow:inset 0 -3px 0 var(--warn)}
+.cell.mut{background:var(--warn); color:#fff}
+
+/* ---- panel ---- */
+#panel{flex:1 1 auto; display:flex; flex-direction:column; min-height:0}
+#tabs{display:flex; gap:2px; border-bottom:1px solid var(--line); padding:0 8px; overflow-x:auto; flex:0 0 auto}
+#tabs button{background:none; border:none; color:var(--muted); border-radius:0; padding:10px 10px;
+             border-bottom:2px solid transparent; font-size:14px; white-space:nowrap}
+#tabs button.on{color:var(--fg); border-bottom-color:var(--fg)}
+.tabbody{padding:12px 14px 22px; overflow-y:auto; flex:1 1 auto; -webkit-overflow-scrolling:touch}
+
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.row{display:flex; gap:8px; align-items:center}
+.row.wrap{flex-wrap:wrap}
+.row.gap{gap:10px}
+.row.end{justify-content:flex-end; margin-top:12px}
+.fld{font-size:13px; color:var(--muted); display:flex; gap:5px; align-items:center}
+.fld input,.fld select{font:inherit; font-size:15px; width:92px; padding:6px 8px; border-radius:8px;
+                       border:1px solid var(--line); background:var(--bg); color:var(--fg)}
+button.demo{display:block; width:100%; text-align:left; background:transparent; color:var(--fg); margin:6px 0}
+
+h3{font-size:15px; margin:16px 0 6px; font-weight:600}
+h3:first-child{margin-top:0}
+table.kv{width:100%; border-collapse:collapse; font-size:14px}
+table.kv td{padding:4px 0; vertical-align:top; border-bottom:1px solid var(--line)}
+table.kv td:first-child{color:var(--muted); width:46%; padding-right:10px}
+table.data{width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums}
+table.data th{text-align:left; font-weight:500; color:var(--muted); border-bottom:1px solid var(--line); padding:5px 6px 5px 0}
+table.data td{padding:4px 6px 4px 0; border-bottom:1px solid var(--line)}
+table.data tr.click{cursor:pointer}
+table.data tr.click:hover td{background:var(--soft)}
+code,.mono{font-family:var(--mono); font-size:13px}
+
+.aa{display:grid; grid-template-columns:repeat(auto-fill,minmax(54px,1fr)); gap:6px; margin:8px 0}
+.aa button{padding:8px 4px; font-size:13px; background:transparent; color:var(--fg)}
+.aa button.on{background:var(--accent); color:#fff; border-color:var(--accent)}
+.aa button.cur{border-color:var(--fg); font-weight:600}
+
+.pill{display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; border:1px solid var(--line)}
+.pill.bad{color:var(--warn); border-color:var(--warn)}
+.pill.good{color:var(--ok); border-color:var(--ok)}
+.bar{height:6px; background:var(--soft); border-radius:3px; overflow:hidden; margin-top:3px}
+.bar>i{display:block; height:100%; background:var(--accent)}
+.note{font-size:12px; color:var(--muted); margin-top:10px; padding-top:8px; border-top:1px solid var(--line)}
+
+#banner{padding:9px 14px; font-size:14px; background:var(--soft); border-bottom:1px solid var(--line)}
+#banner.err{color:var(--warn)}
+#foot{flex:0 0 auto; padding:7px 14px; border-top:1px solid var(--line); text-align:center}
+
+dialog{border:1px solid var(--line); border-radius:14px; background:var(--bg); color:var(--fg);
+       padding:18px; max-width:min(560px,92vw); width:100%}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog h2{font-size:17px; margin:0 0 8px}
+#pasteIn{width:100%; margin-top:10px; font:12px/1.35 var(--mono); padding:8px; border-radius:9px;
+         border:1px solid var(--line); background:var(--bg); color:var(--fg)}
+#fileIn{margin-top:8px; font-size:14px}
+.hit{padding:9px 6px; border-bottom:1px solid var(--line); cursor:pointer}
+.hit:hover{background:var(--soft)}
+.hit b{font-weight:600}
+
+@media (min-width:900px){
+  main{flex-direction:row; flex-wrap:wrap}
+  #viewerWrap{flex:1 1 58%; height:auto; min-height:0; border-right:1px solid var(--line); border-bottom:none; order:1}
+  #panel{flex:1 1 38%; max-width:460px; order:2; border-left:0}
+  #seqStrip{order:3; width:100%; flex-basis:100%}
+}
+
+/* ---------- header menu ---------- */
+#top{position:relative}
+button.icon{padding:8px 11px; font-size:18px; line-height:1; background:transparent; color:var(--fg)}
+#menu{position:absolute; right:10px; top:calc(100% - 2px); z-index:40; background:var(--bg);
+      border:1px solid var(--line); border-radius:12px; padding:6px; min-width:210px;
+      box-shadow:0 8px 28px rgba(0,0,0,.18); display:flex; flex-direction:column}
+#menu[hidden]{display:none !important}
+#menu button{background:transparent; color:var(--fg); border:none; text-align:left; border-radius:8px;
+             padding:10px 10px; font-size:15px}
+#menu button:hover{background:var(--soft)}
+#menu hr{border:none; border-top:1px solid var(--line); margin:5px 2px}
+
+/* ---------- selection bar ---------- */
+#selBar{display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:8px 14px 2px}
+#selBar[hidden]{display:none !important}
+.chip{padding:4px 10px; font-size:13px; border-radius:999px; border:1px solid var(--line);
+      background:transparent; color:var(--fg)}
+.chip.on{background:var(--accent); border-color:var(--accent); color:#fff}
+.chip.clear{color:var(--muted)}
+
+/* ---------- panel grip ---------- */
+#grip{display:block; width:100%; background:transparent; border:none; border-radius:0;
+      padding:7px 0 5px; cursor:pointer}
+.gripbar{display:block; width:40px; height:4px; border-radius:2px; background:var(--line); margin:0 auto}
+#grip:hover .gripbar{background:var(--muted)}
+body.panel-expanded #viewerWrap{height:16vh; min-height:120px}
+body.panel-expanded #seqStrip{max-height:64px}
+#viewerWrap{transition:height .2s ease}
+
+.cell.focus{outline:2px solid var(--accent); outline-offset:-2px}
+#demoList{margin:4px 0 2px}
+#demoList button.demo{margin:5px 0}
+
+/* ---------- language row in the menu ---------- */
+.langrow{display:flex; align-items:center; gap:6px; padding:6px 10px 4px; flex-wrap:wrap}
+.langrow>span{flex:0 0 auto}
+.langrow button{flex:1 1 auto; text-align:center !important; border:1px solid var(--line) !important;
+                padding:7px 8px !important; font-size:14px !important}
+.langrow button.on{background:var(--accent) !important; border-color:var(--accent) !important; color:#fff !important}
+
+/* ---------- draggable panel grip ---------- */
+#grip{padding:11px 0 9px; touch-action:none}
+.gripbar{width:48px; height:5px}
+body.panel-expanded #viewerWrap{height:auto}
+/* the drag sets the height in script, so the floor lives there, not here */
+#viewerWrap{min-height:90px}
+
+/* ---------- mode note, sequence legend, glossary terms ---------- */
+.modenote{position:absolute; left:8px; top:8px; max-width:62%; background:var(--bg);
+          border:1px solid var(--line); border-radius:8px; padding:6px 9px; font-size:12px; color:var(--muted)}
+.modenote[hidden]{display:none !important}
+.seqlegend{display:flex; gap:12px; flex-wrap:wrap; font-size:11px; color:var(--muted); padding:4px 0 2px}
+.seqlegend span{display:inline-flex; align-items:center; gap:4px; white-space:nowrap}
+.sw{width:13px; height:16px; border-radius:3px; display:inline-grid; place-items:center;
+    font:10px/1 var(--mono); border:1px solid var(--line)}
+.sw.iface{box-shadow:inset 0 -3px 0 var(--warn)}
+.sw.sel{background:var(--accent); color:#fff; border-color:var(--accent)}
+.sw.focus{outline:2px solid var(--accent); outline-offset:-2px}
+.sw.mut{background:var(--warn); color:#fff; border-color:var(--warn)}
+.ruler{display:flex; height:13px; font:9px/1 var(--mono); color:var(--muted); position:relative}
+.ruler i{width:13px; flex:0 0 13px; font-style:normal; text-align:left; overflow:visible; white-space:nowrap}
+.term{border-bottom:1px dotted var(--muted); cursor:help}
+.term:active{background:var(--soft)}
+#termBody{line-height:1.5}
+button.hetline{display:block; width:100%; text-align:left; background:transparent; color:var(--fg);
+               border:none; border-bottom:1px solid var(--line); border-radius:0; padding:6px 0; font-size:13px}
+button.hetline:hover{background:var(--soft)}
+#lkPreset, #lkSeq{width:100%; font:inherit; font-size:15px; padding:9px 10px; margin:6px 0;
+                  border:1px solid var(--line); border-radius:9px; background:var(--bg); color:var(--fg)}
+#lkSeq{font-family:var(--mono); font-size:13px; letter-spacing:.3px}
+.verdictrow{display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; margin:6px 0 2px}
+.figbox{margin:10px 0 2px; text-align:center}
+.figbox svg{max-width:100%; height:auto}
+#termFig[hidden]{display:none}
+#termFig{color:var(--fg)}
+.pickfilter{display:flex; gap:6px; margin:4px 0 8px; flex-wrap:wrap}
+#pickList{max-height:56vh; overflow-y:auto}
+#lkPartner{width:100%; font:inherit; font-size:15px; padding:9px 10px; margin:6px 0;
+           border:1px solid var(--line); border-radius:9px; background:var(--bg); color:var(--fg)}
+.usebox{border-left:3px solid var(--accent); padding:8px 0 8px 11px; margin-top:12px; color:var(--fg)}
+.usebox[hidden]{display:none}

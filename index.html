@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Protein Studio</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Protein Studio">
+<meta name="claude:search" content="An interactive protein structure workbench in Turkish and English. You load a structure by accession, PDB code, file or paste, turn it in 3D with touch, tap residues to read their environment and burial, substitute an amino acid to see the rebuilt side chain and its clashes, inspect chain interfaces, and measure whether a linker or cleavage site is reachable by a protease. Resembles a lightweight mobile PyMOL mutagenesis wizard or an AlphaFold DB viewer with a mutation panel.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header id="top">
+  <div class="brand">Protein&nbsp;Studio</div>
+  <form id="searchForm" autocomplete="off">
+    <input id="q" type="search" data-i18n-ph="searchPlaceholder" aria-label="Search">
+    <button type="submit" id="goBtn" data-i18n="go">Getir</button>
+  </form>
+  <button id="menuBtn" class="ghost icon" aria-haspopup="true" aria-expanded="false" title="Menu">⋯</button>
+  <div id="menu" hidden>
+    <button data-act="load" data-i18n="menuLoad">Yapı yükle</button>
+    <button data-act="examples" data-i18n="menuExamples">Örnek yapılar</button>
+    <button data-act="close" data-i18n="menuClose">Yapıyı kapat</button>
+    <hr>
+    <div class="langrow"><span class="muted small" data-i18n="menuLang">Dil</span>
+      <button data-lang="tr">Türkçe</button><button data-lang="en">English</button></div>
+    <button data-act="about" data-i18n="menuAbout">Yöntem ve kaynaklar</button>
+  </div>
+</header>
+
+<div id="banner" hidden></div>
+
+<main>
+  <section id="viewerWrap">
+    <div id="viewer"></div>
+    <div id="viewerBusy" hidden><span class="spin"></span></div>
+    <div id="legend" class="legend"></div>
+    <div id="modeNote" class="modenote" hidden></div>
+    <div id="viewTools">
+      <select id="colorMode" aria-label="Colouring">
+        <option value="chain" data-i18n="byChain">Zincire göre</option>
+        <option value="plddt" data-i18n="byPlddt">pLDDT / B-faktör</option>
+        <option value="hydro" data-i18n="byHydro">Hidrofobiklik</option>
+        <option value="ss" data-i18n="bySS">İkincil yapı</option>
+      </select>
+      <label class="chk"><input type="checkbox" id="showSurf"> <span data-i18n="surface">Yüzey</span></label>
+      <button id="resetView" class="ghost sm" data-i18n="reset">Sıfırla</button>
+    </div>
+  </section>
+
+  <div id="seqStrip" hidden><div id="seqChains"></div><div id="seqLegend" class="seqlegend"></div></div>
+
+  <section id="panel">
+    <button id="grip" aria-label="Expand panel"><span class="gripbar"></span></button>
+    <div id="selBar" hidden></div>
+    <nav id="tabs">
+      <button data-tab="info" class="on" data-i18n="tabInfo">Yapı</button>
+      <button data-tab="res" data-i18n="tabRes">Kalıntı</button>
+      <button data-tab="mut" data-i18n="tabMut">Mutasyon</button>
+      <button data-tab="iface" data-i18n="tabIface">Arayüz</button>
+      <button data-tab="link" data-i18n="tabLink">Linker</button>
+    </nav>
+
+    <div class="tabbody" id="tab-info"><div id="infoBody"></div></div>
+
+    <div class="tabbody" id="tab-res" hidden>
+      <p class="muted" id="resEmpty" data-i18n="resEmpty">Görüntüde bir kalıntıya dokunun ya da dizi şeridinden seçin.</p>
+      <div id="resBody" hidden></div>
+    </div>
+
+    <div class="tabbody" id="tab-mut" hidden>
+      <p class="muted" id="mutEmpty" data-i18n="mutEmpty">Önce bir kalıntı seçin.</p>
+      <div id="mutBody" hidden></div>
+    </div>
+
+    <div class="tabbody" id="tab-iface" hidden><div id="ifaceBody"></div></div>
+
+    <div class="tabbody" id="tab-link" hidden>
+      <h3 data-i18n="linkerSeqTitle">Bağlayıcı dizisi</h3>
+      <p class="muted small" data-i18n="linkerSeqHint">Kitaplıktan seçin ya da kendi dizinizi yazın.</p>
+      <select id="lkPreset"></select>
+      <input id="lkSeq" type="text" spellcheck="false" placeholder="GGGGSGGGGSGGGGS">
+      <div id="lkProps"></div>
+
+      <h3 data-i18n="spanTitle">Mesafeyi kapatıyor mu?</h3>
+      <p class="muted small" data-i18n="spanHint">Yapıda iki kalıntı seçin (birleştirilecek uçlar); aradaki mesafeyle bağlayıcının boyunu karşılaştırayım.</p>
+      <div id="lkSpan"></div>
+
+      <h3 data-i18n="fusionTitle">Füzyon ortağı</h3>
+      <p class="muted small" data-i18n="fusionHint">Ortağı seçin; bağlanma noktası olarak seçili kalıntı kullanılır.</p>
+      <select id="lkPartner"></select>
+      <div id="lkFusion"></div>
+
+      <h3 data-i18n="siteTitle">Kesim bölgesi erişimi</h3>
+      <div class="row wrap gap">
+        <label class="fld"><span data-i18n="chain">Zincir</span> <select id="lkChain"></select></label>
+        <label class="fld"><span data-i18n="from">Başlangıç</span> <input id="lkFrom" type="number" inputmode="numeric"></label>
+        <label class="fld"><span data-i18n="to">Bitiş</span> <input id="lkTo" type="number" inputmode="numeric"></label>
+        <button id="lkShow" class="ghost" data-i18n="showRange">Göster</button>
+        <button id="lkGo" data-i18n="compute">Hesapla</button>
+      </div>
+      <div id="linkBody"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="loadDlg">
+  <h2 data-i18n="loadTitle">Yapı yükle</h2>
+  <p class="muted small" data-i18n="loadHint">PDB ya da mmCIF. Dosya seçin veya metni yapıştırın.</p>
+  <input type="file" id="fileIn" accept=".pdb,.cif,.ent,.mmcif,.txt">
+  <textarea id="pasteIn" rows="5" placeholder="ATOM      1  N   MET A   1 ..."></textarea>
+  <h3 data-i18n="examplesTitle">Örnek yapılar</h3>
+  <div id="demoList"></div>
+  <div class="row end">
+    <button id="pasteGo" data-i18n="load">Yükle</button>
+    <button id="loadClose" class="ghost" data-i18n="close">Kapat</button>
+  </div>
+</dialog>
+
+<dialog id="pickDlg">
+  <h2 id="pickTitle">Hangi kayıt?</h2>
+  <div id="pickFilter" class="pickfilter"></div>
+  <div id="pickList"></div>
+  <div class="row end"><button id="pickClose" class="ghost" data-i18n="cancel">Vazgeç</button></div>
+</dialog>
+
+<dialog id="termDlg">
+  <h2 id="termTitle"></h2>
+  <div id="termFig" class="figbox"></div>
+  <p id="termBody" class="small"></p>
+  <p id="termUse" class="small usebox"></p>
+  <div class="row end"><button id="termClose" class="ghost" data-i18n="close">Kapat</button></div>
+</dialog>
+
+<dialog id="aboutDlg">
+  <h2 data-i18n="menuAbout">Yöntem ve kaynaklar</h2>
+  <div id="aboutBody"></div>
+  <div class="row end"><button id="aboutClose" class="ghost" data-i18n="close">Kapat</button></div>
+</dialog>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/3Dmol/2.4.2/3Dmol-min.js"></script>
+<script src="rotamer-data.js"></script>
+<script src="i18n.js"></script>
+<script src="glossary.js"></script>
+<script src="linkers.js"></script>
+<script src="structure.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
