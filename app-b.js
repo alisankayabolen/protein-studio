@@ -174,7 +174,31 @@
     return { text: await NET.text(url), label: label, acc: acc.toUpperCase() };
   }
 
-  function setPartnerFromText(text, label, acc) {
+  /* A protein's full name does not fit anywhere it has to sit beside
+     something else. "Apolipoprotein E" cut to ten characters reads
+     "Apolipopro"; the gene symbol in the label reads APOE. */
+  // What to call the structure on screen: its gene symbol where one is known,
+  // else its accession.
+  function hostShortName() {
+    const ids = state.chains ? [...state.chains.keys()] : [];
+    const names = [...new Set(ids.map((c) => moleculeName(c, false)).filter((x) => x && x !== c))];
+    if (names.length === 1 && names[0] !== ids[0]) return names[0];
+    if (state.annot && state.annot.gene) return state.annot.gene;
+    return (state.meta && state.meta.accession) || t('loadedStructure');
+  }
+
+  function shortName(label, acc) {
+    const l = String(label || '').trim();
+    if (!l) return acc || '';
+    const gene = /\(([A-Z0-9][A-Z0-9-]{1,9})\)/.exec(l);        // "... (APOE)"
+    if (gene) return gene[1];
+    const dash = l.split(/\s+[—–-]\s+/)[0].trim();
+    if (dash && dash.length <= 14) return dash;
+    const first = dash.split(/\s+/)[0];
+    return first.length <= 14 ? first : (acc || first.slice(0, 12));
+  }
+
+  function setPartnerFromText(text, label, acc, local) {
     const atoms = P.parseStructure(text);
     if (!atoms.length) throw new Error(t('noAtoms'));
     const res = P.buildResidues(atoms);
@@ -182,18 +206,20 @@
     const aa = res.order.filter((r) => r.isAA);
     state.partner = {
       atoms: atoms, res: res, chains: chains, label: label, acc: acc,
+      short: shortName(label, acc), local: local || null,
       first: aa.length ? aa[0].resi : 1, last: aa.length ? aa[aa.length - 1].resi : 1,
       n: aa.length, pose: null, resKey: null
     };
     $('fuRes').value = state.partner.first;
     renderSeq(); renderFusion();
+    if (typeof SESSION !== 'undefined') SESSION.mark();
   }
 
   async function loadLocalPartner(name) {
     busy(true);
     try {
       const txt = (window.DEMO_FILES && window.DEMO_FILES[name]) || await NET.text('demo/' + name + '.pdb');
-      setPartnerFromText(txt, t(name === 'adk' ? 'demoAdk' : 'demo1hvr'), null);
+      setPartnerFromText(txt, t(name === 'adk' ? 'demoAdk' : 'demo1hvr'), null, name);
       banner('');
     } catch (e) { banner(t('demoFailed', e.message), true); }
     busy(false);
@@ -291,6 +317,7 @@
         pr.hostJ = hj; pr.partnerJ = pj;
         pr.gap = P.dist(pose.anchorHost, pose.anchorPartner);
         drawPartner();
+        if (typeof SESSION !== 'undefined') SESSION.mark();
         state.viewer.zoomTo(); state.viewer.render();
         renderFusion();
       } catch (e) { banner(t('placeFailed') + ' ' + e.message, true); }
@@ -453,7 +480,7 @@
       try {
         const partnerKDa = pr ? pr.n * 0.11 : 27;
         const hostKDa = state.res.order.filter((r) => r.isAA).length * 0.11;
-        box.appendChild(el('h3', null, t('suggestHost')));
+        box.appendChild(el('h3', null, t('suggestHost', hostShortName())));
         box.appendChild(suggestTable(suggestSites(hostContext(), enzymeRadius(partnerKDa), state.hiddenChains),
           hostContext(), (r) => {
             state.fuWhere = 'after'; if ($('fuWhere')) $('fuWhere').value = 'after';
@@ -461,7 +488,7 @@
           }));
         if (pr) {
           const pctx = partnerContext();
-          box.appendChild(el('h3', null, t('suggestPartner', pr.label || '')));
+          box.appendChild(el('h3', null, t('suggestPartner', pr.short || pr.label || '')));
           box.appendChild(suggestTable(suggestSites(pctx, enzymeRadius(hostKDa), null), pctx,
             (r) => {
               state.fuPartnerWhere = 'after'; if ($('fuPartnerWhere')) $('fuPartnerWhere').value = 'after';
@@ -796,25 +823,59 @@
   async function loadAlphaFold(acc, hit) {
     busy(true); banner(t('afLoading', acc));
     try {
-      let url = null, meta = { accession: acc, source: 'alphafold', sourceLabel: 'AlphaFold DB (EMBL-EBI)' };
+      let entries = [], meta = { accession: acc, source: 'alphafold', sourceLabel: 'AlphaFold DB (EMBL-EBI)' };
       try {
         const d = await NET.json('https://alphafold.ebi.ac.uk/api/prediction/' + acc);
-        const e = Array.isArray(d) ? d[0] : d;
+        entries = Array.isArray(d) ? d : (d ? [d] : []);
+        const e = entries[0];
         if (e) {
-          url = e.pdbUrl || e.cifUrl;
           meta.title = (e.uniprotDescription || '') + (e.gene ? '  (' + e.gene + ')' : '');
           meta.sourceLabel = 'AlphaFold DB v' + (e.latestVersion || '?') + ' · EMBL-EBI';
         }
       } catch (_) { }
-      if (!url) url = 'https://alphafold.ebi.ac.uk/files/AF-' + acc + '-F1-model_v4.pdb';
-      const txt = await NET.text(url);
       if (hit && !meta.title) meta.title = hit.name + (hit.gene ? '  (' + hit.gene + ')' : '');
-      ingest(txt, meta);
+
+      /* A protein longer than about 2,700 residues is not modelled in one
+         piece; the database returns overlapping fragments, each in its own
+         frame. Fetching only the first was why a long protein came back as a
+         stub, or as nothing at all. */
+      if (entries.length > 1) {
+        entries.sort((a, b) => (a.uniprotStart || 0) - (b.uniprotStart || 0));
+        banner(t('afFragments', entries.length));
+        const parts = [];
+        for (const e of entries) {
+          const u = e.pdbUrl || e.cifUrl;
+          if (!u) continue;
+          const txt = await NET.text(u);
+          parts.push({ atoms: P.parseStructure(txt), start: e.uniprotStart || 1, end: e.uniprotEnd || 0 });
+        }
+        if (!parts.length) throw new Error(t('noAtoms'));
+        const joined = SUPERPOSE.joinFragments(parts);
+        meta.fragments = entries.length;
+        meta.joints = joined.joints;
+        ingestAtoms(joined.atoms, meta);
+        banner(joinNote(joined.joints, entries.length));
+        busy(false);
+        return;
+      }
+
+      const url = (entries[0] && (entries[0].pdbUrl || entries[0].cifUrl)) ||
+        ('https://alphafold.ebi.ac.uk/files/AF-' + acc + '-F1-model_v4.pdb');
+      ingest(await NET.text(url), meta);
     } catch (e) {
       if (/HTTP 404/.test(e.message || '')) banner(t('noAfModel', acc), true);
       else netError(e);
     }
     busy(false);
+  }
+
+  // How well the fragments agreed where they overlap: the one number that says
+  // whether the joined shape is worth looking at.
+  function joinNote(joints, n) {
+    const good = joints.filter((j) => j.rmsd != null);
+    if (!good.length) return t('afJoinedNoOverlap', n);
+    const worst = Math.max.apply(null, good.map((j) => j.rmsd));
+    return t(worst <= 2 ? 'afJoinedWell' : 'afJoinedLoose', n, worst.toFixed(1));
   }
 
   async function loadPDBID(id) {
@@ -828,6 +889,7 @@
   function currentTab() { const b = document.querySelector('#tabs button.on'); return b ? b.dataset.tab : 'info'; }
   function selectTab(name) {
     state.tab = name;
+    if (typeof SESSION !== 'undefined') SESSION.mark();
     for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
     for (const d of document.querySelectorAll('.tabbody')) d.hidden = d.id !== 'tab-' + name;
     if (name === 'cut') echoLinker();
@@ -905,6 +967,54 @@
     else pad.classList.remove('tight');
   }
 
+  /* Long-press, then drag, to slide the structure around the view.
+
+     A plain drag rotates, which is what you want most of the time, but when
+     the automatic framing puts the protein somewhere awkward there was no way
+     to move it by hand. Holding still for a moment first switches the same
+     drag to panning. The handlers run in the capture phase and stop the event
+     there, so the viewer's own rotation never sees it. */
+  function bindPanGesture() {
+    const host = $('viewer'); if (!host) return;
+    let press = null;
+    const clear = () => {
+      if (press && press.timer) clearTimeout(press.timer);
+      if (press && press.panning) host.classList.remove('panning');
+      press = null;
+    };
+    host.addEventListener('pointerdown', (e) => {
+      if (e.button != null && e.button !== 0) return;
+      clear();
+      press = { x: e.clientX, y: e.clientY, lx: 0, ly: 0, moved: 0, panning: false };
+      press.timer = setTimeout(() => {
+        if (press && press.moved < 8) {
+          press.panning = true;
+          host.classList.add('panning');
+          try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) { }
+        }
+      }, 420);
+    }, true);
+    host.addEventListener('pointermove', (e) => {
+      if (!press) return;
+      const dx = e.clientX - press.x, dy = e.clientY - press.y;
+      press.moved = Math.max(press.moved, Math.hypot(dx, dy));
+      if (!press.panning) return;
+      e.stopPropagation(); e.preventDefault();
+      const v = state.viewer; if (!v) return;
+      // measured against the viewer rather than assumed: x follows the pointer
+      // directly, y runs the other way, so this makes the structure track the
+      // finger on both axes instead of fleeing it on one
+      try { v.translate(dx - press.lx, -(dy - press.ly), 0); v.render(); } catch (_) { }
+      press.lx = dx; press.ly = dy;
+    }, true);
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
+      host.addEventListener(ev, (e) => {
+        if (press && press.panning) { e.stopPropagation(); e.preventDefault(); }
+        clear();
+      }, true);
+    }
+  }
+
   function bindZoomPad() {
     const pad = $('zoomPad'), more = $('zoomMore');
     if (!pad || !more) return;
@@ -947,6 +1057,7 @@
     g.addEventListener('pointerup', end);
     g.addEventListener('pointercancel', end);
     bindZoomPad();
+    bindPanGesture();
   }
 
   /* ------------------------------------------------------------ about box */
