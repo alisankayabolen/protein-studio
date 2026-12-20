@@ -35,6 +35,7 @@
     else showWelcome();
     $('linkBody').innerHTML = '';
     if (!state.atoms) banner(t('welcome'));
+    try { LESSON.relabel(); } catch (_) { }   // lesson prose lives in lesson.js, not i18n
   }
 
   /* ------------------------------------------------------------- state */
@@ -44,7 +45,8 @@
 
   const state = {
     viewer: null, atoms: null, res: null, chains: null, grid: null, meta: null,
-    sel: [], focus: null, muts: new Map(), ss: null, iface: new Map(), isAF: false, chainInfo: null, rangeHi: null, annot: null, chainMeta: null, annotError: null, hiddenChains: new Set(), autoZoom: true, partner: null, partnerModel: null, hostModel: null
+    sel: [], focus: null, muts: new Map(), ss: null, iface: new Map(), isAF: false, chainInfo: null, rangeHi: null, annot: null, chainMeta: null, annotError: null, hiddenChains: new Set(), autoZoom: true, partner: null, partnerModel: null, hostModel: null,
+    fuWhere: 'after', fuPartnerWhere: 'after', expr: null, lesson: null
   };
 
   // screen positions of the labels now drawn, so a tap on a label can reach
