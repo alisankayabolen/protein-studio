@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Protein Studio">
-<meta name="claude:search" content="An interactive protein structure workbench in Turkish and English. You load a structure by accession, PDB code, file or paste, turn it in 3D with touch, tap residues to read their environment and burial, substitute an amino acid to see the rebuilt side chain and its clashes, inspect chain interfaces, and measure whether a linker or cleavage site is reachable by a protease. Resembles a lightweight mobile PyMOL mutagenesis wizard or an AlphaFold DB viewer with a mutation panel.">
+<meta name="claude:search" content="An interactive protein structure workbench in Turkish and English. You load a structure by accession, PDB code, file or paste, turn it in 3D with touch, tap residues to read their environment and burial, substitute amino acids to see side chains rebuilt, inspect chain interfaces, fuse a second protein through a linker, and measure whether a protease can reach a cleavage site. Resembles a lightweight mobile PyMOL mutagenesis wizard or an AlphaFold DB viewer with fusion and mutation panels.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -72,7 +72,8 @@
       <button data-tab="res" data-i18n="tabRes">Kalıntı</button>
       <button data-tab="mut" data-i18n="tabMut">Mutasyon</button>
       <button data-tab="iface" data-i18n="tabIface">Arayüz</button>
-      <button data-tab="link" data-i18n="tabLink">Linker</button>
+      <button data-tab="fuse" data-i18n="tabFusion">Füzyon</button>
+      <button data-tab="cut" data-i18n="tabCut">Kesim</button>
     </nav>
 
     <div class="tabbody" id="tab-info"><div id="infoBody"></div></div>
@@ -89,16 +90,12 @@
 
     <div class="tabbody" id="tab-iface" hidden><div id="ifaceBody"></div></div>
 
-    <div class="tabbody" id="tab-link" hidden>
+    <div class="tabbody" id="tab-fuse" hidden>
       <h3 data-i18n="linkerSeqTitle">Bağlayıcı dizisi</h3>
       <p class="muted small" data-i18n="linkerSeqHint">Kitaplıktan seçin ya da kendi dizinizi yazın.</p>
       <select id="lkPreset"></select>
       <input id="lkSeq" type="text" spellcheck="false" placeholder="GGGGSGGGGSGGGGS">
       <div id="lkProps"></div>
-
-      <h3 data-i18n="spanTitle">Mesafeyi kapatıyor mu?</h3>
-      <p class="muted small" data-i18n="spanHint">Yapıda iki kalıntı seçin (birleştirilecek uçlar); aradaki mesafeyle bağlayıcının boyunu karşılaştırayım.</p>
-      <div id="lkSpan"></div>
 
       <h3 data-i18n="fusionTitle">Füzyon ortağı</h3>
       <p class="muted small" data-i18n="fusionHint">Ortağın gerçek yapısını getirin; bağlanma noktası olarak yapıda seçili kalıntı kullanılır.</p>
@@ -119,6 +116,15 @@
       <div class="row gap"><button id="fuSuggestBtn" class="ghost sm" data-i18n="suggestBtn">İyi bağlanma noktalarını öner</button></div>
       <div id="fuSuggest"></div>
       <div id="lkFusion"></div>
+    </div>
+
+    <div class="tabbody" id="tab-cut" hidden>
+      <p class="muted small" data-i18n="cutIntro">Bu sekme yüklü yapının kendi içindeki bir bölgeyi ölçer.</p>
+      <div id="lkSeqEcho" class="muted small"></div>
+
+      <h3 data-i18n="spanTitle">İki nokta arası</h3>
+      <p class="muted small" data-i18n="spanHint"></p>
+      <div id="lkSpan"></div>
 
       <h3 data-i18n="siteTitle">Kesim bölgesi erişimi</h3>
       <div class="row wrap gap">
