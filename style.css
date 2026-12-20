@@ -256,3 +256,8 @@ button.hetline:hover{background:var(--soft)}
                background:var(--bg); color:var(--fg); font-size:17px; line-height:1; opacity:.85; cursor:pointer}
 #zoomPad .zbtn:active{background:var(--fg); color:var(--bg)}
 #viewTools{right:48px}
+.seqrow.partnerrow .cid{color:#8d6e63; font-weight:600}
+.cell.pcell{background:rgba(141,110,99,.14)}
+.cell.pcell.sel{background:#8d6e63; color:#fff}
+.chip.local{border-style:dashed}
+#fuSuggest{margin-top:4px}

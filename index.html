@@ -51,9 +51,9 @@
         <option value="sel" data-i18n="surfSel">Seçimin yüzeyi</option>
         <option value="all" data-i18n="surfAll">Tümünün yüzeyi</option>
       </select>
-      <button id="resetView" class="ghost sm" data-i18n="reset">Sıfırla</button>
     </div>
     <div id="zoomPad">
+      <button id="resetView" class="zbtn" aria-label="Reset view" title="Sıfırla">↺</button>
       <button id="zoomIn" class="zbtn" aria-label="Zoom in">+</button>
       <button id="zoomOut" class="zbtn" aria-label="Zoom out">−</button>
     </div>
@@ -112,8 +112,12 @@
           <button id="fuCterm" class="ghost sm">C</button>
           <button id="fuPlace" data-i18n="placeIt">Yerleştir</button>
           <button id="fuClear" class="ghost sm" data-i18n="clearPartner">Kaldır</button>
+          <input type="file" id="fuFile" accept=".pdb,.cif,.ent,.mmcif,.txt" hidden>
+          <button id="fuFileBtn" class="ghost sm" data-i18n="partnerFromFile">Dosyadan</button>
         </div>
       </div>
+      <div class="row gap"><button id="fuSuggestBtn" class="ghost sm" data-i18n="suggestBtn">İyi bağlanma noktalarını öner</button></div>
+      <div id="fuSuggest"></div>
       <div id="lkFusion"></div>
 
       <h3 data-i18n="siteTitle">Kesim bölgesi erişimi</h3>
