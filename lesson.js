@@ -385,10 +385,18 @@ const LESSON = (function () {
   function close() {
     cur = null; idx = 0;
     const b = bar(); if (b) { b.hidden = true; b.innerHTML = ''; b.classList.remove('collapsed'); }
+    // put the view back where it was: the push was applied to the camera and
+    // has to be taken off it, not just forgotten, or the protein stays low in
+    // the frame until the page is reloaded
+    if (panned && state.viewer) { try { state.viewer.translate(0, panned, 0); } catch (_) { } }
     panned = 0;
     document.body.classList.remove('lesson-on');
     if (state.viewer) setTimeout(() => {
-      try { state.viewer.resize(); if (typeof frameForTab === 'function') frameForTab(state.tab || 'info'); } catch (_) { }
+      try {
+        state.viewer.resize();
+        state.viewer.zoomTo();
+        state.viewer.render();
+      } catch (_) { }
     }, 220);
     point(null);
   }
