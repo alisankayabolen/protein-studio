@@ -35,6 +35,7 @@
     else showWelcome();
     $('linkBody').innerHTML = '';
     if (!state.atoms) banner(t('welcome'));
+    if (typeof SESSION !== 'undefined') SESSION.mark();
     try { LESSON.relabel(); } catch (_) { }   // lesson prose lives in lesson.js, not i18n
   }
 
@@ -82,11 +83,19 @@
   function ingest(text, meta) {
     const atoms = P.parseStructure(text);
     if (!atoms.length) { banner(t('noAtoms'), true); return false; }
+    return ingestAtoms(atoms, meta, text);
+  }
+
+  // The same path for atoms that were built rather than parsed, such as a long
+  // protein joined from its fragments.
+  function ingestAtoms(atoms, meta, text) {
+    if (!atoms || !atoms.length) { banner(t('noAtoms'), true); return false; }
     state.atoms = atoms;
     state.res = P.buildResidues(atoms);
     state.chains = P.chainsOf(state.res);
     state.grid = new P.Grid(atoms, 5.0);
     state.meta = meta || {};
+    state.sourceText = text || null;  // so a file opened from disk can come back after a reload
     state.sel = []; state.focus = null; state.muts = new Map();
     const aa = state.res.order.filter((r) => r.isAA);
     const mb = aa.reduce((s, r) => s + r.bmean, 0) / Math.max(1, aa.length);
@@ -456,6 +465,7 @@
         catch (_) { txt = await NET.text('https://files.rcsb.org/download/' + PDBID[name] + '.pdb'); }
       }
       ingest(txt, {
+        demo: name,
         titleKey: name === '1hvr' ? 'demo1hvr' : 'demoAdk',
         accession: name.toUpperCase(), sourceLabel: 'RCSB PDB'
       });
@@ -586,7 +596,7 @@
         const aa = list.filter((r) => r.isAA);
         if (!aa.length) continue;
         const row = el('div', 'seqrow partnerrow');
-        row.appendChild(el('span', 'cid', (pr.label || '').slice(0, 10) || cid));
+        row.appendChild(el('span', 'cid', pr.short || (pr.label || '').split(/\s+[—–-]\s+/)[0] || cid));
         const cells = el('div', 'cells');
         const cur = parseInt($('fuRes').value, 10);
         for (const r of aa) {
@@ -860,6 +870,7 @@
     if (state.chains.size > 1) state.iface = P.interfaceResidues(state.atoms.filter((a) => !a.het), state.grid, 5.0);
     reloadFromAtoms();
     renderSeq(); renderResidue(); renderMutate(); renderInfo(); renderIface(); renderSelBar();
+    if (typeof SESSION !== 'undefined') SESSION.mark();
   }
 
   function renderMutResult(b, r) {
