@@ -99,7 +99,7 @@
     showStructure();
     renderInfo(); renderSeq(); renderIface(); renderResidue(); renderMutate(); renderSelBar(); setupLinker();
     selectTab('info'); banner('');
-    state.annot = null; state.chainMeta = null; state.annotError = null;
+    state.annot = null; state.chainMeta = null; state.annotError = null; state.expr = null;
     if (typeof loadAnnotationsFor === 'function') loadAnnotationsFor(state.meta);
     return true;
   }
@@ -550,8 +550,9 @@
       rul.appendChild(ruler); wrap.appendChild(rul);
 
       const row = el('div', 'seqrow');
-      const cidBtn = el('button', 'cid cidbtn' + (state.hiddenChains.has(cid) ? ' off' : ''), cid);
-      cidBtn.title = t('toggleChain');
+      const nm = moleculeName(cid, true);
+      const cidBtn = el('button', 'cid cidbtn' + (state.hiddenChains.has(cid) ? ' off' : ''), nm);
+      cidBtn.title = t('toggleChain') + (nm === cid ? '' : ' (' + cid + ')');
       cidBtn.onclick = () => {
         if (state.hiddenChains.has(cid)) state.hiddenChains.delete(cid); else state.hiddenChains.add(cid);
         applyStyle(); renderSeq();
