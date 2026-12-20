@@ -1,0 +1,174 @@
+'use strict';
+/* fusion.js — place a partner structure beside the host.
+
+   Both proteins are treated as rigid bodies. The partner is turned so that its
+   attachment point faces the host's, then slid in along that axis until the
+   two would overlap. The distance left between the two attachment points is
+   the closest those two residues can get given the shapes of the molecules,
+   which is the number a linker has to cover. It is a placement, not a
+   predicted complex: nothing here says the fusion folds this way. */
+
+const V = {
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: (a) => Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]),
+  unit: function (a) { const n = this.norm(a) || 1; return [a[0] / n, a[1] / n, a[2] / n]; }
+};
+
+function centroidOf(xyzs) {
+  const c = [0, 0, 0];
+  for (const p of xyzs) { c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; }
+  const n = xyzs.length || 1;
+  return [c[0] / n, c[1] / n, c[2] / n];
+}
+
+// Rodrigues rotation of v about a unit axis k by angle a (radians).
+function rotateAbout(v, k, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  const kv = V.cross(k, v), kd = V.dot(k, v);
+  return [v[0] * c + kv[0] * s + k[0] * kd * (1 - c),
+          v[1] * c + kv[1] * s + k[1] * kd * (1 - c),
+          v[2] * c + kv[2] * s + k[2] * kd * (1 - c)];
+}
+
+// A rotation that carries unit vector a onto unit vector b.
+function alignRotation(a, b) {
+  const d = Math.max(-1, Math.min(1, V.dot(a, b)));
+  if (d > 0.999999) return { k: [0, 0, 1], a: 0 };
+  if (d < -0.999999) {
+    // antiparallel: any perpendicular axis will do
+    let p = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    return { k: V.unit(V.cross(a, p)), a: Math.PI };
+  }
+  return { k: V.unit(V.cross(a, b)), a: Math.acos(d) };
+}
+
+// Direction that points away from the body at this residue.
+function outwardAt(res, allXyz) {
+  const c = centroidOf(allXyz);
+  const p = res.atoms.CA || res.list[0].xyz;
+  const v = V.sub(p, c);
+  return V.norm(v) < 1e-6 ? [0, 0, 1] : V.unit(v);
+}
+
+/* Place `partner` (a parsed structure) against `host`.
+   hostRes / partnerRes are the attachment residues.
+   Returns { gap, pose, tried } where pose maps a partner coordinate to world. */
+function placePartner(hostAtoms, hostGridCA, hostRes, partner, partnerRes, opts) {
+  opts = opts || {};
+  const spins = opts.spins || 12;
+  const hostXyz = hostAtoms.map((a) => a.xyz);
+  const nH = outwardAt(hostRes, hostXyz);
+  const pXyz = partner.atoms.map((a) => a.xyz);
+  const nP = outwardAt(partnerRes, pXyz);
+  const anchorH = hostRes.atoms.CA || hostRes.list[0].xyz;
+  const anchorP = partnerRes.atoms.CA || partnerRes.list[0].xyz;
+
+  // turn the partner so its attachment faces the host
+  const base = alignRotation(nP, V.mul(nH, -1));
+  const partnerCA = partner.atoms.filter((a) => a.name === 'CA').map((a) => a.xyz);
+  const far = 0, near = 0;
+
+  let best = null;
+  for (let i = 0; i < spins; i++) {
+    const theta = (2 * Math.PI * i) / spins;
+    // rotate each partner CA into the host frame, about the partner anchor
+    const rot = (p) => {
+      let v = V.sub(p, anchorP);
+      v = rotateAbout(v, base.k, base.a);
+      v = rotateAbout(v, nH, theta);
+      return v;
+    };
+    const rotated = partnerCA.map(rot);
+    // slide along nH: find the smallest gap with no CA closer than the cutoff
+    const CUT = 5.2;
+    const ok = (d) => {
+      const off = V.add(anchorH, V.mul(nH, d));
+      for (const v of rotated) {
+        const q = V.add(off, v);
+        const hit = hostGridCA.near(q, CUT);
+        if (hit.length) return false;
+      }
+      return true;
+    };
+    let lo = 0, hi = 12;
+    while (!ok(hi) && hi < 600) hi *= 1.6;
+    if (hi >= 600) continue;
+    for (let k = 0; k < 18; k++) {
+      const mid = (lo + hi) / 2;
+      if (ok(mid)) hi = mid; else lo = mid;
+    }
+    if (!best || hi < best.gap) best = { gap: hi, theta: theta, rot: rot };
+  }
+  if (!best) return null;
+  const off = V.add(anchorH, V.mul(nH, best.gap));
+  return {
+    gap: best.gap,
+    normal: nH,
+    anchorHost: anchorH,
+    anchorPartner: off,
+    map: (p) => V.add(off, best.rot(p))
+  };
+}
+
+// A smooth path from one anchor to the other whose length matches the linker.
+function linkerPath(a, b, bulgeDir, targetLen, steps) {
+  steps = steps || 24;
+  const chord = V.norm(V.sub(b, a));
+  const mid = V.mul(V.add(a, b), 0.5);
+  const arc = (h) => {
+    const ctrl = V.add(mid, V.mul(bulgeDir, h));
+    let L = 0, prev = a;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps, u = 1 - t;
+      const p = [u * u * a[0] + 2 * u * t * ctrl[0] + t * t * b[0],
+                 u * u * a[1] + 2 * u * t * ctrl[1] + t * t * b[1],
+                 u * u * a[2] + 2 * u * t * ctrl[2] + t * t * b[2]];
+      L += V.norm(V.sub(p, prev)); prev = p;
+    }
+    return L;
+  };
+  let h = 0;
+  if (targetLen > chord) {
+    let lo = 0, hi = Math.max(10, targetLen);
+    for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (arc(m) < targetLen) lo = m; else hi = m; }
+    h = (lo + hi) / 2;
+  }
+  const ctrl = V.add(mid, V.mul(bulgeDir, h));
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, u = 1 - t;
+    pts.push({ x: u * u * a[0] + 2 * u * t * ctrl[0] + t * t * b[0],
+               y: u * u * a[1] + 2 * u * t * ctrl[1] + t * t * b[1],
+               z: u * u * a[2] + 2 * u * t * ctrl[2] + t * t * b[2] });
+  }
+  return pts;
+}
+
+// Write the partner out at its placed position, under chain names the host
+// does not use, so the viewer can show both at once.
+function partnerPDB(partner, pose, usedChains) {
+  const alphabet = 'ZYXWVUTSRQPONMLKJIHGFEDCBA';
+  const remap = {};
+  let n = 0;
+  for (const cid of partner.chains.keys()) {
+    while (usedChains.has(alphabet[n]) && n < alphabet.length - 1) n++;
+    remap[cid] = alphabet[n]; n++;
+  }
+  const out = [];
+  let serial = 1;
+  for (const a of partner.atoms) {
+    const p = pose.map(a.xyz);
+    let nm = a.name; if (nm.length < 4) nm = ' ' + nm.padEnd(3);
+    out.push((a.het ? 'HETATM' : 'ATOM  ') + String(serial++).padStart(5) + ' ' + nm.padEnd(4) + ' ' +
+      a.resn.padStart(3) + ' ' + (remap[a.chain] || 'Z') + String(a.resi).padStart(4) + '    ' +
+      p[0].toFixed(3).padStart(8) + p[1].toFixed(3).padStart(8) + p[2].toFixed(3).padStart(8) +
+      '  1.00' + (a.b || 0).toFixed(2).padStart(6) + '          ' + (a.elem || 'C').toUpperCase().padStart(2));
+    if (serial > 99999) break;
+  }
+  out.push('END');
+  return { text: out.join('\n'), chains: Object.values(remap) };
+}

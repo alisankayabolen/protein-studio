@@ -38,22 +38,29 @@
     <div id="viewerBusy" hidden><span class="spin"></span></div>
     <div id="legend" class="legend"></div>
     <div id="modeNote" class="modenote" hidden></div>
-    <div id="viewTools">
+    <button id="toolsBtn" class="toolsbtn" aria-expanded="false" aria-label="View options">⋮</button>
+    <div id="viewTools" hidden>
       <select id="colorMode" aria-label="Colouring">
         <option value="chain" data-i18n="byChain">Zincire göre</option>
         <option value="plddt" data-i18n="byPlddt">pLDDT / B-faktör</option>
         <option value="hydro" data-i18n="byHydro">Hidrofobiklik</option>
         <option value="ss" data-i18n="bySS">İkincil yapı</option>
       </select>
-      <label class="chk"><input type="checkbox" id="showSurf"> <span data-i18n="surface">Yüzey</span></label>
-      <button id="zoomOut" class="ghost sm zbtn" aria-label="Zoom out">−</button>
-      <button id="zoomIn" class="ghost sm zbtn" aria-label="Zoom in">+</button>
+      <select id="surfMode" aria-label="Surface">
+        <option value="off" data-i18n="surfOff">Yüzey yok</option>
+        <option value="sel" data-i18n="surfSel">Seçimin yüzeyi</option>
+        <option value="all" data-i18n="surfAll">Tümünün yüzeyi</option>
+      </select>
       <button id="resetView" class="ghost sm" data-i18n="reset">Sıfırla</button>
+    </div>
+    <div id="zoomPad">
+      <button id="zoomIn" class="zbtn" aria-label="Zoom in">+</button>
+      <button id="zoomOut" class="zbtn" aria-label="Zoom out">−</button>
     </div>
   </section>
 
   <div id="seqStrip" hidden>
-    <button id="seqToggle" class="ghost sm seqtoggle" hidden>Diziyi gizle</button>
+    <button id="seqToggle" class="seqtoggle" hidden aria-expanded="true"><span class="chev">▾</span><span id="seqToggleText">Dizi</span></button>
     <div id="seqChains"></div><div id="seqLegend" class="seqlegend"></div>
   </div>
 
@@ -94,8 +101,19 @@
       <div id="lkSpan"></div>
 
       <h3 data-i18n="fusionTitle">Füzyon ortağı</h3>
-      <p class="muted small" data-i18n="fusionHint">Ortağı seçin; bağlanma noktası olarak seçili kalıntı kullanılır.</p>
-      <select id="lkPartner"></select>
+      <p class="muted small" data-i18n="fusionHint">Ortağın gerçek yapısını getirin; bağlanma noktası olarak yapıda seçili kalıntı kullanılır.</p>
+      <div class="row gap"><input id="fuSearch" type="search" placeholder="GFP, Cre, P42212…"><button id="fuGo" data-i18n="fetchPartner">Getir</button></div>
+      <div id="fuQuick" class="pickfilter"></div>
+      <div id="fuInfo"></div>
+      <div id="fuControls" hidden>
+        <div class="row wrap gap">
+          <label class="fld"><span data-i18n="partnerResidue">Ortakta nokta</span> <input id="fuRes" type="number" inputmode="numeric"></label>
+          <button id="fuNterm" class="ghost sm">N</button>
+          <button id="fuCterm" class="ghost sm">C</button>
+          <button id="fuPlace" data-i18n="placeIt">Yerleştir</button>
+          <button id="fuClear" class="ghost sm" data-i18n="clearPartner">Kaldır</button>
+        </div>
+      </div>
       <div id="lkFusion"></div>
 
       <h3 data-i18n="siteTitle">Kesim bölgesi erişimi</h3>
@@ -150,6 +168,7 @@
 <script src="i18n.js"></script>
 <script src="glossary.js"></script>
 <script src="linkers.js"></script>
+<script src="fusion.js"></script>
 <script src="structure.js"></script>
 <script src="app-a.js"></script>
 <script src="annot.js"></script>

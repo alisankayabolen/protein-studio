@@ -232,3 +232,27 @@ button.hetline:hover{background:var(--soft)}
 .mutlist{margin-bottom:10px}
 .chip.mutchip{border-color:var(--warn); color:var(--warn)}
 .chip.mutchip.on{background:var(--warn); color:#fff}
+
+/* ---------- compact viewer controls ---------- */
+.toolsbtn{position:absolute; left:8px; bottom:8px; z-index:5; width:32px; height:32px; padding:0;
+          border-radius:50%; border:1px solid var(--line); background:var(--bg); color:var(--fg);
+          font-size:16px; line-height:1; cursor:pointer; opacity:.85}
+.toolsbtn[aria-expanded="true"]{opacity:1; background:var(--fg); color:var(--bg)}
+#viewTools{position:absolute; left:46px; bottom:8px; right:8px; display:flex; gap:5px; align-items:center;
+           flex-wrap:wrap; justify-content:flex-start}
+#viewTools[hidden]{display:none !important}
+#viewTools select{font-size:12px; padding:4px 6px; max-width:44%}
+.legend{font-size:11px; padding:4px 6px; max-width:42%; opacity:.92}
+.seqtoggle{display:flex; align-items:center; gap:4px; background:transparent; border:none; color:var(--muted);
+           font-size:11px; padding:1px 2px; margin:0 0 1px; cursor:pointer}
+.seqtoggle .chev{display:inline-block; transition:transform .15s}
+.seqtoggle.closed .chev{transform:rotate(-90deg)}
+#fuSearch{flex:1 1 auto; min-width:0; font:inherit; font-size:15px; padding:9px 10px;
+          border:1px solid var(--line); border-radius:9px; background:var(--bg); color:var(--fg)}
+#fuQuick{margin:6px 0}
+#fuInfo{margin:6px 0}
+#zoomPad{position:absolute; right:8px; bottom:8px; display:flex; flex-direction:column; gap:5px; z-index:5}
+#zoomPad .zbtn{width:32px; height:32px; padding:0; border-radius:50%; border:1px solid var(--line);
+               background:var(--bg); color:var(--fg); font-size:17px; line-height:1; opacity:.85; cursor:pointer}
+#zoomPad .zbtn:active{background:var(--fg); color:var(--bg)}
+#viewTools{right:48px}
