@@ -44,18 +44,49 @@ const EXPR = (function () {
      t_RNA_heart_muscle comes back as "Tissue RNA - heart muscle [nTPM]". */
   const TISSUE_COLS = 't_RNA_adipose_tissue,t_RNA_adrenal_gland,t_RNA_amygdala,t_RNA_appendix,t_RNA_basal_ganglia,t_RNA_bone_marrow,t_RNA_breast,t_RNA_cerebellum,t_RNA_cerebral_cortex,t_RNA_cervix,t_RNA_choroid_plexus,t_RNA_colon,t_RNA_duodenum,t_RNA_endometrium,t_RNA_epididymis,t_RNA_esophagus,t_RNA_fallopian_tube,t_RNA_gallbladder,t_RNA_heart_muscle,t_RNA_hippocampal_formation,t_RNA_hypothalamus,t_RNA_kidney,t_RNA_liver,t_RNA_lung,t_RNA_lymph_node,t_RNA_midbrain,t_RNA_ovary,t_RNA_pancreas,t_RNA_parathyroid_gland,t_RNA_pituitary_gland,t_RNA_placenta,t_RNA_prostate,t_RNA_rectum,t_RNA_retina,t_RNA_salivary_gland,t_RNA_seminal_vesicle,t_RNA_skeletal_muscle,t_RNA_skin,t_RNA_small_intestine,t_RNA_smooth_muscle,t_RNA_spinal_cord,t_RNA_spleen,t_RNA_stomach,t_RNA_testis,t_RNA_thalamus,t_RNA_thymus,t_RNA_thyroid_gland,t_RNA_tongue,t_RNA_tonsil,t_RNA_urinary_bladder,t_RNA_vagina,t_RNA_white_matter,t_RNA_hypophysis,t_RNA_pons_and_medulla';
 
-  async function fetchTissueTable(sym, ensg) {
-    const url = 'https://www.proteinatlas.org/api/search_download.php?search=' +
-      encodeURIComponent(sym) + '&format=json&compress=no&columns=g,eg,' + TISSUE_COLS;
-    const rows = await NET.json(url);
+  /* Protein measured by antibody staining, tissue by tissue. The Atlas
+     reports it as a word rather than a number — high, medium, low, not
+     detected — so it is kept as the word and only ranked numerically. */
+  const PROTEIN_COLS = TISSUE_COLS.replace(/t_RNA_/g, 't_APE_');
+
+  // Cell lines come back a whole cancer type at a time: one column name yields
+  // every line of that type, which is how hundreds of them fit in one request.
+  const LINE_COLS = 'cell_RNA_bladder_cancer,cell_RNA_brain_cancer,cell_RNA_breast_cancer,cell_RNA_cervical_cancer,cell_RNA_colorectal_cancer,cell_RNA_endometrial_cancer,cell_RNA_eye_cancer,cell_RNA_glioma,cell_RNA_head_and_neck_cancer,cell_RNA_kidney_cancer,cell_RNA_leukemia,cell_RNA_liver_cancer,cell_RNA_lung_cancer,cell_RNA_lymphoma,cell_RNA_mesothelioma,cell_RNA_myeloma,cell_RNA_neuroblastoma,cell_RNA_non-cancerous,cell_RNA_ovarian_cancer,cell_RNA_pancreatic_cancer,cell_RNA_prostate_cancer,cell_RNA_rhabdoid,cell_RNA_sarcoma,cell_RNA_skin_cancer,cell_RNA_stomach_cancer,cell_RNA_testis_cancer,cell_RNA_thyroid_cancer,cell_RNA_uncategorized,cell_RNA_uterine_cancer,cell_RNA_bone_cancer';
+
+  const PROT_RANK = { 'high': 3, 'medium': 2, 'low': 1, 'not detected': 0 };
+
+  function pickRecord(rows, sym, ensg) {
     if (!Array.isArray(rows) || !rows.length) return null;
-    let rec = rows.find((r) => ensg && r.Ensembl === ensg) ||
-              rows.find((r) => String(r.Gene || '').toUpperCase() === sym.toUpperCase()) || rows[0];
+    return rows.find((r) => ensg && r.Ensembl === ensg) ||
+           rows.find((r) => String(r.Gene || '').toUpperCase() === sym.toUpperCase()) || rows[0];
+  }
+  function harvest(rec, re) {
     const out = {};
+    if (!rec) return out;
     for (const k of Object.keys(rec)) {
-      const m = /^Tissue RNA - (.+) \[nTPM\]$/.exec(k);
+      const m = re.exec(k);
       if (m && rec[k] !== '' && rec[k] != null) out[m[1]] = rec[k];
     }
+    return out;
+  }
+  const dl = (sym, cols) => NET.json('https://www.proteinatlas.org/api/search_download.php?search=' +
+    encodeURIComponent(sym) + '&format=json&compress=no&columns=g,eg,' + cols);
+
+  async function fetchTissueTable(sym, ensg) {
+    const rec = pickRecord(await dl(sym, TISSUE_COLS), sym, ensg);
+    const out = harvest(rec, /^Tissue RNA - (.+) \[nTPM\]$/);
+    return Object.keys(out).length ? out : null;
+  }
+
+  async function fetchProteinTable(sym, ensg) {
+    const rec = pickRecord(await dl(sym, PROTEIN_COLS), sym, ensg);
+    const out = harvest(rec, /^Tissue Annotation \(IH\) - (.+)$/);
+    return Object.keys(out).length ? out : null;
+  }
+
+  async function fetchCellLines(sym, ensg) {
+    const rec = pickRecord(await dl(sym, LINE_COLS), sym, ensg);
+    const out = harvest(rec, /^Cell line RNA - (.+) \[nTPM\]$/);
     return Object.keys(out).length ? out : null;
   }
 
@@ -85,6 +116,10 @@ const EXPR = (function () {
     }
     try { out.tissues = await fetchTissueTable(sym, out.ensg); }
     catch (e) { out.errors.tissues = e.message; }
+    try { out.protein = await fetchProteinTable(sym, out.ensg); }
+    catch (e) { out.errors.protein = e.message; }
+    try { out.lines = await fetchCellLines(sym, out.ensg); }
+    catch (e) { out.errors.lines = e.message; }
     try { out.mouse = await mouseOrtholog(sym); }
     catch (e) { out.errors.mouse = e.message; }
     return out;
@@ -155,6 +190,75 @@ const EXPR = (function () {
     const k = HPA_TERMS[String(label || '').trim().toLowerCase()];
     return k ? t(k) : null;
   }
+
+  /* RNA on the left, protein on the right, one row per tissue, the way the
+     Atlas itself draws it. The two are not on one scale and must not be: RNA
+     is a number in nTPM, protein is a word from antibody staining. So the left
+     half is scaled to the highest tissue and the right half is a four-step
+     block, and the row simply puts them side by side for the eye to compare. */
+  function twoSided(rna, prot) {
+    const names = new Set([].concat(Object.keys(rna || {}), Object.keys(prot || {})));
+    if (!names.size) return null;
+    const rows = [...names].map((k) => ({
+      k: k, r: num((rna || {})[k]),
+      p: (prot || {})[k] == null ? null : String((prot || {})[k]).toLowerCase()
+    })).filter((x) => x.r != null || x.p != null);
+    if (!rows.length) return null;
+    rows.sort((a, b) => (b.r == null ? -1 : b.r) - (a.r == null ? -1 : a.r));
+    const hi = Math.max.apply(null, rows.map((x) => x.r || 0)) || 1;
+
+    const box = el('div', 'twosided');
+    const head = el('div', 'tsrow tshead');
+    head.appendChild(el('span', 'tslab', ''));
+    head.appendChild(el('span', 'tsleft', t('rnaSide')));
+    head.appendChild(el('span', 'tsright', t('proteinSide')));
+    box.appendChild(head);
+
+    const cap = 14;
+    rows.forEach((x, i) => {
+      const row = el('div', 'tsrow' + (i >= cap ? ' extra' : ''));
+      if (i >= cap) row.hidden = true;
+      row.appendChild(el('span', 'tslab', x.k));
+      const L = el('span', 'tsleft');
+      if (x.r != null) {
+        const f = el('span', 'tsfill');
+        f.style.width = Math.max(2, Math.round(100 * x.r / hi)) + '%';
+        f.title = Math.round(x.r) + ' nTPM';
+        L.appendChild(f);
+        L.appendChild(el('span', 'tsnum', Math.round(x.r)));
+      } else L.appendChild(el('span', 'tsnum muted', '—'));
+      row.appendChild(L);
+      const R = el('span', 'tsright');
+      if (x.p != null) {
+        const lvl = PROT_RANK[x.p];
+        const f = el('span', 'tsfill prot lvl' + (lvl == null ? 'x' : lvl));
+        f.style.width = (lvl == null ? 6 : Math.max(6, lvl * 33)) + '%';
+        R.appendChild(f);
+        R.appendChild(el('span', 'tsnum', t('protLvl' + (lvl == null ? 'x' : lvl))));
+      } else R.appendChild(el('span', 'tsnum muted', '—'));
+      row.appendChild(R);
+      box.appendChild(row);
+    });
+    if (rows.length > cap) {
+      let open = false;
+      const more = el('button', 'ghost sm', t('showMore', rows.length - cap));
+      more.onclick = () => {
+        open = !open;
+        for (const e of box.querySelectorAll('.tsrow.extra')) e.hidden = !open;
+        more.textContent = open ? t('showLess') : t('showMore', rows.length - cap);
+      };
+      box.appendChild(more);
+    }
+    return box;
+  }
+
+  // Cell lines arrive grouped by cancer type, hundreds of them, so they are
+  // ranked and folded rather than listed whole.
+  function cellLineBlock(lines) {
+    const b = bars(lines, 'nTPM', 12);
+    return b;
+  }
+
   function verdict(spec, dist) {
     const p = el('p', 'small');
     const bits = [];
@@ -226,10 +330,12 @@ const EXPR = (function () {
       section(box, t('exRnaTissue'), t('exRnaTissueHelp'));
       const v1 = verdict(hpa['RNA tissue specificity'], hpa['RNA tissue distribution']);
       if (v1) box.appendChild(v1);
-      const full = bars(d.tissues, 'nTPM', 12);
+      const full = twoSided(d.tissues, d.protein);
       if (full) {
         box.appendChild(full);
-        box.appendChild(el('p', 'muted small', t('exTissueCount', Object.keys(d.tissues).length)));
+        box.appendChild(el('p', 'muted small',
+          t('exTissueCount', Object.keys(d.tissues || {}).length, Object.keys(d.protein || {}).length)));
+        box.appendChild(el('p', 'note', t('exTwoSidedNote')));
       } else {
         const b1 = bars(hpa['RNA tissue specific nTPM'], 'nTPM');
         if (b1) box.appendChild(b1);
@@ -239,21 +345,31 @@ const EXPR = (function () {
 
       /* ---- RNA, cell types */
       const b2 = bars(hpa['RNA single cell type specific nCPM'], 'nCPM');
-      if (b2) { section(box, t('exRnaCell'), t('exRnaCellHelp')); box.appendChild(b2); }
+      if (b2) {
+        section(box, t('exRnaCell'), t('exRnaCellHelp'));
+        box.appendChild(b2);
+        box.appendChild(el('p', 'note', t('exScNote')));
+      }
 
       /* ---- RNA, blood cells */
       const b3 = bars(hpa['RNA blood cell specific nTPM'], 'nTPM');
       if (b3) { section(box, t('exRnaBlood'), null); box.appendChild(b3); }
 
-      /* ---- protein level */
+      /* ---- cell lines */
+      if (d.lines) {
+        section(box, t('exCellLines'), t('exCellLinesHelp', Object.keys(d.lines).length));
+        box.appendChild(bars(d.lines, 'nTPM', 12));
+      }
+
+      /* ---- protein summary */
       section(box, t('exProtein'), t('exProteinHelp'));
       const v4 = verdict(hpa['Protein tissue specificity'], hpa['Protein tissue distribution']);
       if (v4) box.appendChild(v4);
-      // The Atlas reports raw staining/MS intensity, a number with no meaning
-      // on its own, so it is shown relative to the highest tissue instead.
-      const b4 = bars(hpa['Protein tissue specific Intensity'], null, 12, true);
-      if (b4) { box.appendChild(b4); box.appendChild(el('p', 'muted small', t('relToHighest'))); }
-      else box.appendChild(el('p', 'muted small', t('exNoProtein')));
+      if (!d.protein) {
+        const b4 = bars(hpa['Protein tissue specific Intensity'], null, 12, true);
+        if (b4) { box.appendChild(b4); box.appendChild(el('p', 'muted small', t('relToHighest'))); }
+        else box.appendChild(el('p', 'muted small', t('exNoProtein')));
+      }
       const loc = [].concat(hpa['Subcellular main location'] || [], hpa['Subcellular additional location'] || []);
       if (loc.length) {
         const p = el('p', 'small');
