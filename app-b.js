@@ -702,7 +702,39 @@
   }
 
   let pickerHits = [], pickerFilter = 'all';
-  function showPicker(hits, q) {
+
+  let pickerTarget = 'main';
+  // The same UniProt search behind the main box and the partner box.
+  async function uniprotSearch(q) {
+    const url = 'https://rest.uniprot.org/uniprotkb/search?query=' + encodeURIComponent(q + ' AND reviewed:true') +
+      '&fields=accession,id,protein_name,gene_names,organism_name,length&size=100&format=json';
+    const d = await NET.json(url);
+    const hits = (d.results || []).map((r) => ({
+      acc: r.primaryAccession,
+      name: (((r.proteinDescription || {}).recommendedName || {}).fullName || {}).value || r.uniProtkbId,
+      gene: ((r.genes || [])[0] || {}).geneName ? r.genes[0].geneName.value : '',
+      org: (r.organism || {}).scientificName || '', len: (r.sequence || {}).length
+    }));
+    return rankHits(hits, q);
+  }
+
+  /* Searching for a fusion partner used to take the top hit without asking,
+     which silently picked one organism's protein over another's. It now goes
+     through the same list the main search uses. */
+  async function searchPartner(q) {
+    q = (q || '').trim(); if (!q) return;
+    if (PDB_RE.test(q) || ACC_RE.test(q)) { loadPartner(q); return; }
+    busy(true); banner(t('searching', q));
+    try {
+      const hits = await uniprotSearch(q);
+      if (!hits.length) { banner(t('noResults', q), true); busy(false); return; }
+      if (hits.length === 1) { busy(false); banner(''); loadPartner(hits[0].acc); return; }
+      showPicker(hits, q, 'partner'); busy(false); banner('');
+    } catch (e) { busy(false); netError(e); }
+  }
+
+  function showPicker(hits, q, target) {
+    pickerTarget = target || 'main';
     pickerHits = hits; pickerFilter = 'all';
     $('pickTitle').textContent = t('whichRecordFor', q, hits.length);
     drawPicker();
@@ -729,7 +761,10 @@
       const d = el('div', 'hit');
       d.innerHTML = '<b>' + (h.gene || h.acc) + '</b> — ' + h.name + '<br><span class="muted small">' +
         h.acc + '  ·  ' + h.org + (h.len ? '  ·  ' + h.len + ' aa' : '') + '</span>';
-      d.onclick = () => { $('pickDlg').close(); loadAlphaFold(h.acc, h); };
+      d.onclick = () => {
+        $('pickDlg').close();
+        if (pickerTarget === 'partner') loadPartner(h.acc); else loadAlphaFold(h.acc, h);
+      };
       list.appendChild(d);
     }
     if (!shown.length) list.appendChild(el('p', 'muted small', t('noneForFilter')));
@@ -835,6 +870,32 @@
     const h = viewerH();
     setViewerH(h > SMALL_H + 30 ? SMALL_H : normalH, true);
   }
+  /* The zoom pad is three stacked buttons, which is taller than the view once
+     the panel is dragged up, so it spilled over the strip below. Below a
+     height that can hold it, it folds to one button that opens it again. */
+  function fitZoomPad() {
+    const pad = $('zoomPad'); if (!pad) return;
+    const h = viewerH();
+    const need = 3 * 32 + 2 * 5 + 16;
+    if (h < need && !pad.dataset.open) pad.classList.add('tight');
+    else pad.classList.remove('tight');
+  }
+
+  function bindZoomPad() {
+    const pad = $('zoomPad'), more = $('zoomMore');
+    if (!pad || !more) return;
+    more.onclick = () => { pad.dataset.open = '1'; pad.classList.remove('tight'); };
+    for (const id of ['resetView', 'zoomIn', 'zoomOut']) {
+      const b = $(id);
+      if (b) b.addEventListener('click', () => {
+        // a deliberate tap keeps it open; it folds again when the view shrinks
+        if (viewerH() < 3 * 32 + 26) setTimeout(() => { delete pad.dataset.open; fitZoomPad(); }, 2500);
+      });
+    }
+    if (window.ResizeObserver) new ResizeObserver(() => fitZoomPad()).observe($('viewerWrap'));
+    fitZoomPad();
+  }
+
   function bindGrip() {
     const g = $('grip');
     g.addEventListener('pointerdown', (e) => {
@@ -861,6 +922,7 @@
     };
     g.addEventListener('pointerup', end);
     g.addEventListener('pointercancel', end);
+    bindZoomPad();
   }
 
   /* ------------------------------------------------------------ about box */
@@ -889,9 +951,15 @@
   // for the user to type into.
   function prefillGene() {
     const box = $('exGene');
-    if (box.value.trim()) return;
     const g = (state.annot && state.annot.gene) || null;
-    if (g) { box.value = g; if (!state.expr) loadExpression(); }
+    // The gene of the structure on screen is the one the reader means; another
+    // gene is a deliberate act, so it is only typed over, never assumed.
+    if (g && !box.dataset.typed) {
+      if (box.value.trim() !== g) { box.value = g; state.expr = null; }
+      if (!state.expr) loadExpression();
+      return;
+    }
+    if (!box.value.trim() && g) { box.value = g; loadExpression(); }
   }
 
   function loadExpression() {
@@ -977,7 +1045,7 @@
     };
     // the live update only follows a highlight the user has turned on
     for (const id of ['lkChain', 'lkFrom', 'lkTo']) $(id).addEventListener('change', () => { if (state.rangeHi) showRange(false); });
-    $('fuGo').onclick = () => loadPartner($('fuSearch').value);
+    $('fuGo').onclick = () => searchPartner($('fuSearch').value);
     $('fuSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadPartner($('fuSearch').value); } });
     $('fuPlace').onclick = () => placeFusion();
     $('fuClear').onclick = () => clearPartner();
@@ -1000,6 +1068,11 @@
       $('bnQuick').appendChild(c);
     }
     $('exGo').onclick = () => loadExpression();
+    $('exGene').addEventListener('input', (e) => {
+      const g = (state.annot && state.annot.gene) || '';
+      if (e.target.value.trim().toUpperCase() === g.toUpperCase()) delete e.target.dataset.typed;
+      else e.target.dataset.typed = '1';
+    });
     $('exGene').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadExpression(); });
     $('fuWhere').onchange = (e) => { state.fuWhere = e.target.value; renderFusion(); };
     $('fuPartnerWhere').onchange = (e) => { state.fuPartnerWhere = e.target.value; renderFusion(); };
