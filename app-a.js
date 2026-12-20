@@ -44,7 +44,7 @@
 
   const state = {
     viewer: null, atoms: null, res: null, chains: null, grid: null, meta: null,
-    sel: [], focus: null, muts: new Map(), ss: null, iface: new Map(), isAF: false, chainInfo: null, rangeHi: null, annot: null, chainMeta: null, annotError: null, hiddenChains: new Set(), autoZoom: true
+    sel: [], focus: null, muts: new Map(), ss: null, iface: new Map(), isAF: false, chainInfo: null, rangeHi: null, annot: null, chainMeta: null, annotError: null, hiddenChains: new Set(), autoZoom: true, partner: null, partnerModel: null
   };
 
   // screen positions of the labels now drawn, so a tap on a label can reach
@@ -150,6 +150,7 @@
     applyStyle();
     state.viewer.setView(v);
     state.viewer.render();
+    if (typeof drawPartner === 'function') drawPartner();
   }
 
   /* --------------------------------------------------------------- style */
@@ -289,8 +290,21 @@
       labelAnchors.push({ key: key, xyz: p });
     }
 
-    if ($('showSurf').checked) v.addSurface($3Dmol.SurfaceType.VDW, { opacity: 0.6, color: '#9fb6cc' }, { hetflag: false });
-    else if (v.removeAllSurfaces) v.removeAllSurfaces();
+    if (state.partner && state.partner.pose) { addLegend(t('partnerLbl'), '#8d6e63'); legend.classList.add('on'); }
+
+    // The surface is drawn after the styles so it can be limited to what is
+    // selected; drawn over everything it just hides the selection.
+    try {
+      if (v.removeAllSurfaces) v.removeAllSurfaces();
+      const sm = $('surfMode') ? $('surfMode').value : 'off';
+      if (sm === 'all') v.addSurface($3Dmol.SurfaceType.VDW, { opacity: 0.55, color: '#9fb6cc' }, { hetflag: false });
+      else if (sm === 'sel' && state.sel.length) {
+        for (const key of state.sel) {
+          const r = state.res.map.get(key); if (!r) continue;
+          v.addSurface($3Dmol.SurfaceType.VDW, { opacity: 0.75, color: '#ff9500' }, { chain: r.chain, resi: r.resi });
+        }
+      }
+    } catch (e) { showModeNote(t('surfFailed')); }
 
     // setStyle clears the clickable flag, and the pick buffer is only rebuilt
     // on the next render, so both must happen here, in this order.
@@ -504,7 +518,9 @@
     if (!state.chains) { $('seqStrip').hidden = true; return; }
     $('seqStrip').hidden = false;
     $('seqToggle').hidden = false;
-    $('seqToggle').textContent = state.seqCollapsed ? t('showSequence') : t('hideSequence');
+    $('seqToggleText').textContent = t('sequence');
+    $('seqToggle').setAttribute('aria-expanded', state.seqCollapsed ? 'false' : 'true');
+    $('seqToggle').classList.toggle('closed', !!state.seqCollapsed);
     wrap.hidden = !!state.seqCollapsed;
     $('seqLegend').hidden = !!state.seqCollapsed;
     if (state.seqCollapsed) return;
