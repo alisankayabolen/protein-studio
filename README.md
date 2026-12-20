@@ -37,7 +37,42 @@ the original coordinates to 0.18 angstrom on average (0.13 median), and
 clash-based rotamer selection recovers the true chi1 in 67% of 915 test cases,
 which is the same class of result as the PyMOL mutagenesis wizard.
 
+A fusion is scored at the peptide bond the linker is spliced into, not at a
+side chain, because the chain continues through the backbone. The threshold for
+that term was measured as well: across 403 junctions of adenylate kinase and
+HIV protease, water-probe accessibility of C(i), O(i), N(i+1) and CA(i+1)
+tracks residue exposure at r = +0.60 and runs about 21 A^2 at exposed junctions
+against 0 A^2 at buried ones (90th percentile 2.6 A^2), so 20 A^2 is taken as
+fully open. A protein-sized probe on those same four atoms is useless here —
+its median is 0 A^2 even where the residues are exposed — so the room term
+still uses whole residues, where it was calibrated against relative SASA at
+r = +0.89.
+
 It does not predict folding, compute ddG, or perform docking.
+
+## Expression
+
+The expression tab fetches, live from the browser, where a protein is found:
+RNA by tissue, single-cell type and blood cell; protein by tissue from antibody
+staining and mass spectrometry; subcellular location; cancer RNA and TCGA
+survival associations; plasma concentration. Sources are the
+[Human Protein Atlas](https://www.proteinatlas.org/) and
+[Ensembl REST](https://rest.ensembl.org), named and linked under each panel.
+
+Two honest limits are stated in the app rather than papered over. The Atlas
+reports only the tissues a gene is enriched or enhanced in, so for a gene
+expressed evenly everywhere those lists come back empty — which is the answer,
+not a gap. And tissue-by-tissue mouse RNA is not fetched, because no free
+source serves it to a browser directly; the mouse orthologue is resolved
+through Ensembl and linked out to MGI and Bgee.
+
+## Lessons
+
+Six guided lessons, in Turkish and English, each a few steps worked on the
+structure itself: reading a structure, reading one residue, a point mutation,
+interfaces and ligands, choosing a fusion point, and protease access to a
+cleavage site. Steps drive the app, and some hold Next shut until the reader
+has done the thing, so a lesson is worked rather than watched.
 
 ## Running it
 
