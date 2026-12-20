@@ -47,11 +47,6 @@
         o.value = L.id; ps.appendChild(o);
       }
     }
-    const pp = $('lkPartner');
-    if (!pp.options.length || pp.dataset.lang !== LANG) {
-      pp.innerHTML = ''; pp.dataset.lang = LANG;
-      for (const x of PARTNERS) { const o = el('option', null, t('partner_' + x.id) + (x.kDa ? '  ·  ' + x.kDa + ' kDa' : '')); o.value = x.id; pp.appendChild(o); }
-    }
     $('linkBody').innerHTML = '';
     renderLinkerProps(); renderFusion();
   }
@@ -146,91 +141,190 @@
   }
 
   /* ----------------------------------------------------------- fusion fit */
-  // Partner sizes as a radius from mass, the same relation used for proteases.
-  const PARTNERS = [
-    { id: 'none', kDa: 0 },
-    { id: 'tag', kDa: 1.5 },
-    { id: 'minibinder', kDa: 12 },
-    { id: 'gfp', kDa: 27 },
-    { id: 'cas9', kDa: 160 }
+  const QUICK_PARTNERS = [
+    { q: 'P42212', key: 'qGFP' }, { q: 'P06956', key: 'qCre' },
+    { q: 'Q99ZW2', key: 'qCas9' }, { q: 'P01308', key: 'qInsulin' }
   ];
 
-  function fusionScore(r, partner, geo) {
-    const R = enzymeRadius(partner.kDa);
-    const bur = burialOf(r);
-    const exposure = bur.rel == null ? 0 : Math.min(1, bur.rel / 0.35);
+  async function fetchStructureText(q) {
+    q = (q || '').trim();
+    if (PDB_RE.test(q)) return { text: await NET.text('https://files.rcsb.org/download/' + q.toUpperCase() + '.pdb'), label: q.toUpperCase() };
+    let acc = q, label = q;
+    if (!ACC_RE.test(q)) {
+      const d = await NET.json('https://rest.uniprot.org/uniprotkb/search?query=' +
+        encodeURIComponent(q + ' AND reviewed:true') +
+        '&fields=accession,protein_name,gene_names,organism_name,length&size=60&format=json');
+      let hits = (d.results || []).map((r) => ({
+        acc: r.primaryAccession,
+        name: (((r.proteinDescription || {}).recommendedName || {}).fullName || {}).value || r.primaryAccession,
+        gene: ((r.genes || [])[0] || {}).geneName ? r.genes[0].geneName.value : '',
+        org: (r.organism || {}).scientificName || '', len: (r.sequence || {}).length
+      }));
+      if (!hits.length) throw new Error(t('noResults', q));
+      hits = rankHits(hits, q);
+      acc = hits[0].acc; label = (hits[0].gene || acc) + ' — ' + hits[0].name;
+    }
+    let url = 'https://alphafold.ebi.ac.uk/files/AF-' + acc.toUpperCase() + '-F1-model_v4.pdb';
+    try {
+      const d = await NET.json('https://alphafold.ebi.ac.uk/api/prediction/' + acc.toUpperCase());
+      const e = Array.isArray(d) ? d[0] : d;
+      if (e && (e.pdbUrl || e.cifUrl)) { url = e.pdbUrl || e.cifUrl; if (e.uniprotDescription) label = e.uniprotDescription; }
+    } catch (_) { }
+    return { text: await NET.text(url), label: label, acc: acc.toUpperCase() };
+  }
 
-    // how loop-like and how mobile the neighbourhood is
+  async function loadPartner(q) {
+    busy(true); banner(t('fetchingPartner', q));
+    try {
+      const got = await fetchStructureText(q);
+      const atoms = P.parseStructure(got.text);
+      if (!atoms.length) throw new Error(t('noAtoms'));
+      const res = P.buildResidues(atoms);
+      const chains = P.chainsOf(res);
+      const aa = res.order.filter((r) => r.isAA);
+      state.partner = {
+        atoms: atoms, res: res, chains: chains, label: got.label, acc: got.acc,
+        first: aa.length ? aa[0].resi : 1, last: aa.length ? aa[aa.length - 1].resi : 1,
+        n: aa.length, pose: null, resKey: null
+      };
+      $('fuRes').value = state.partner.first;      // the N-terminus is the usual place
+      banner('');
+      renderFusion();
+    } catch (e) {
+      if (/HTTP 404/.test(e.message || '')) banner(t('noAfModel', q), true); else netError(e);
+    }
+    busy(false);
+  }
+
+  function clearPartner() {
+    if (state.viewer) {
+      if (state.partnerModel) { try { state.viewer.removeModel(state.partnerModel); } catch (_) { } state.partnerModel = null; }
+      if (state.viewer.removeAllShapes) state.viewer.removeAllShapes();
+      state.viewer.render();
+    }
+    state.partner = null;
+    renderFusion();
+  }
+
+  // Draw the placed partner and the linker path. Called again after any edit
+  // that rebuilds the host model.
+  function drawPartner() {
+    const pr = state.partner;
+    if (!pr || !pr.pose || !state.viewer) return;
+    const v = state.viewer;
+    if (state.partnerModel) { try { v.removeModel(state.partnerModel); } catch (_) { } }
+    if (v.removeAllShapes) v.removeAllShapes();
+    const used = new Set([...state.chains.keys()]);
+    const out = partnerPDB(pr, pr.pose, used);
+    state.partnerModel = v.addModel(out.text, 'pdb');
+    for (const c of out.chains) v.setStyle({ model: state.partnerModel, chain: c }, { cartoon: { color: '#8d6e63' } });
+    const geo = linkerGeometry(currentLinkerSeq());
+    const target = geo ? geo.reach : P.dist(pr.pose.anchorHost, pr.pose.anchorPartner);
+    const pts = linkerPath(pr.pose.anchorHost, pr.pose.anchorPartner, pr.pose.normal, target);
+    try {
+      if (v.addCurve) v.addCurve({ points: pts, radius: 0.5, color: '#00b894', fromCap: 2, toCap: 2 });
+      else for (let i = 1; i < pts.length; i++)
+        v.addCylinder({ start: pts[i - 1], end: pts[i], radius: 0.45, color: '#00b894' });
+    } catch (_) { }
+    v.render();
+  }
+
+  function placeFusion() {
+    const pr = state.partner;
+    const host = state.focus ? state.res.map.get(state.focus) : null;
+    if (!pr || !host) return;
+    const pres = [...pr.res.map.values()].find((r) => r.isAA && r.resi === parseInt($('fuRes').value, 10));
+    if (!pres) { banner(t('badPartnerResidue'), true); return; }
+    busy(true);
+    setTimeout(() => {
+      try {
+        const hostCA = state.atoms.filter((a) => a.name === 'CA');
+        const gridCA = new P.Grid(hostCA, 6.0);
+        const pose = placePartner(state.atoms, gridCA, host, pr, pres, { spins: 12 });
+        if (!pose) { banner(t('placeFailed'), true); busy(false); return; }
+        pr.pose = pose; pr.resKey = pres.key; pr.hostKey = host.key;
+        pr.gap = P.dist(pose.anchorHost, pose.anchorPartner);
+        drawPartner();
+        state.viewer.zoomTo(); state.viewer.render();
+        renderFusion();
+      } catch (e) { banner(t('placeFailed') + ' ' + e.message, true); }
+      busy(false);
+    }, 10);
+  }
+
+  function fusionScore(r, R, geo, gap) {
+    const bur = burialOf(r);
+    // the backbone is what an inserted chain actually attaches to
+    const bbOpen = bur.bb;
+    const exposure = Math.min(1, (bur.rel == null ? 0 : bur.rel) / 0.35);
     const chain = state.chains.get(r.chain) || [];
     const near = chain.filter((x) => x.isAA && Math.abs(x.resi - r.resi) <= 3);
     const loop = near.filter((x) => (state.ss.get(x.key) || 'C') === 'C').length / Math.max(1, near.length);
     let soft = loop;
     if (state.isAF) soft = 0.5 * loop + 0.5 * Math.min(1, Math.max(0, (85 - r.bmean) / 35));
-
     const aa = chain.filter((x) => x.isAA);
     const fromEnd = Math.min(Math.abs(r.resi - aa[0].resi), Math.abs(aa[aa.length - 1].resi - r.resi));
     const terminal = fromEnd <= 5 ? 1 : fromEnd <= 15 ? 0.7 : 0.45;
-
     const probe = Math.min(R, 12);
     const open = P.atomSASA(r.list, state.grid, Math.max(5, probe)).total;
     const room = Math.min(1, open / (probe >= 10 ? 120 : 80));
-
-    const reach = geo ? geo.reach : 0;
-    const needed = R + 5;
-    const span = !geo ? 0 : Math.min(1, reach / needed);
-
-    const score = 100 * (0.30 * exposure + 0.20 * soft + 0.15 * terminal + 0.20 * room + 0.15 * span);
-    return { R: R, score: score, exposure: exposure, soft: soft, terminal: terminal, room: room, span: span,
-             rel: bur.rel, loop: loop, open: open, needed: needed, reach: reach, fromEnd: fromEnd };
-  }
-
-  // A drawing to scale: the host, the attachment point, the linker and the
-  // partner. It shows sizes and distances, not a predicted structure.
-  function fusionDiagram(hostRes, f, geo) {
-    const hostR = enzymeRadius(state.res.order.filter((x) => x.isAA).length * 0.11);
-    const linkLen = geo ? geo.reach : 0;
-    const total = hostR * 2 + linkLen + f.R * 2 + 20;
-    const W = 320, scale = Math.min(1.6, (W - 20) / Math.max(total, 1));
-    const hr = hostR * scale, pr = f.R * scale, ll = linkLen * scale;
-    const H = Math.max(hr, pr) * 2 + 54;
-    const cy = Math.max(hr, pr) + 16;
-    const x1 = 12 + hr, x2 = x1 + hr + ll + pr;
-    const esc = (x) => String(Math.round(x * 10) / 10);
-    return '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" font-size="10" font-family="sans-serif">' +
-      '<circle cx="' + esc(x1) + '" cy="' + esc(cy) + '" r="' + esc(hr) + '" fill="#3f6fc4" fill-opacity=".18" stroke="#3f6fc4"/>' +
-      '<circle cx="' + esc(x2) + '" cy="' + esc(cy) + '" r="' + esc(pr) + '" fill="#c2318f" fill-opacity=".18" stroke="#c2318f"/>' +
-      '<path d="M' + esc(x1 + hr) + ' ' + esc(cy) + ' q' + esc(ll / 2) + ' -' + esc(Math.min(26, ll / 2 + 6)) + ' ' + esc(ll) + ' 0" fill="none" stroke="#00b894" stroke-width="2.5"/>' +
-      '<text x="' + esc(x1) + '" y="' + esc(cy + 4) + '" text-anchor="middle" fill="currentColor">' + t('host') + '</text>' +
-      '<text x="' + esc(x2) + '" y="' + esc(cy + 4) + '" text-anchor="middle" fill="currentColor">' + t('partnerLbl') + '</text>' +
-      '<text x="' + esc(x1 + hr + ll / 2) + '" y="' + esc(cy - Math.min(30, ll / 2 + 10)) + '" text-anchor="middle" fill="#00b894">' +
-      (geo ? geo.n + ' aa · ' + Math.round(linkLen) + ' Å' : '—') + '</text>' +
-      '<text x="' + esc(x2) + '" y="' + esc(cy + pr + 14) + '" text-anchor="middle" fill="#c2318f">r ≈ ' + Math.round(f.R) + ' Å</text>' +
-      '<line x1="12" y1="' + esc(H - 8) + '" x2="' + esc(12 + 20 * scale) + '" y2="' + esc(H - 8) + '" stroke="currentColor"/>' +
-      '<text x="' + esc(14 + 20 * scale) + '" y="' + esc(H - 5) + '" fill="currentColor">20 Å</text></svg>';
+    const needed = (gap != null) ? gap : (R + 5);
+    const span = !geo ? 0 : Math.min(1, geo.reach / Math.max(1, needed));
+    const score = 100 * (0.25 * exposure + 0.15 * (bbOpen > 15 ? 1 : bbOpen / 15) + 0.18 * soft +
+      0.12 * terminal + 0.15 * room + 0.15 * span);
+    return { R: R, score: score, exposure: exposure, bbOpen: bbOpen, soft: soft, terminal: terminal,
+             room: room, span: span, rel: bur.rel, loop: loop, open: open, needed: needed,
+             reach: geo ? geo.reach : 0, fromEnd: fromEnd };
   }
 
   function renderFusion() {
     const box = $('lkFusion'); if (!box) return;
     box.innerHTML = '';
-    const pid = $('lkPartner').value;
-    const partner = PARTNERS.find((x) => x.id === pid);
-    if (!partner || partner.id === 'none') return;
-    const r = state.focus && state.res ? state.res.map.get(state.focus) : null;
-    if (!r || !r.isAA) { box.appendChild(el('p', 'muted small', t('pickAttachPoint'))); return; }
+    const quick = $('fuQuick');
+    if (quick && !quick.childElementCount) {
+      for (const qp of QUICK_PARTNERS) {
+        const c = el('button', 'chip', t(qp.key));
+        c.onclick = () => { $('fuSearch').value = qp.q; loadPartner(qp.q); };
+        quick.appendChild(c);
+      }
+    }
+    const pr = state.partner;
+    const info = $('fuInfo'); info.innerHTML = '';
+    $('fuControls').hidden = !pr;
+    if (!pr) { box.appendChild(el('p', 'muted small', t('noPartnerYet'))); return; }
+    const kDa = pr.n * 0.11;
+    info.innerHTML = '<p class="small"><b>' + pr.label + '</b><br><span class="muted">' +
+      pr.n + ' aa  ·  ~' + Math.round(kDa) + ' kDa  ·  ' + t('residueRange') + ' ' + pr.first + '–' + pr.last + '</span></p>';
+
+    const host = state.focus ? state.res.map.get(state.focus) : null;
+    if (!host || !host.isAA) { box.appendChild(el('p', 'muted small', t('pickAttachPoint'))); return; }
     const geo = linkerGeometry(currentLinkerSeq());
-    const f = fusionScore(r, partner, geo);
+    const R = enzymeRadius(kDa);
+    const f = fusionScore(host, R, geo, pr.gap);
 
     const head = el('p', 'small');
     const cls = f.score >= 65 ? 'good' : f.score >= 40 ? '' : 'bad';
     head.innerHTML = '<span class="pill ' + cls + '">' + Math.round(f.score) + ' / 100</span> ' +
-      t('atResidue', r.resn + r.resi + (state.chains.size > 1 ? ' ' + r.chain : ''));
+      t('atResidue', host.resn + host.resi + (state.chains.size > 1 ? ' ' + host.chain : ''));
     box.appendChild(head);
-    const fig = el('div', 'figbox'); fig.innerHTML = fusionDiagram(r, f, geo); box.appendChild(fig);
+
+    if (pr.gap != null) {
+      const g = el('p', 'small');
+      const need = Math.ceil(pr.gap / 3.5);
+      let verd, vcls;
+      if (!geo) { verd = t('pickLinker'); vcls = ''; }
+      else if (geo.maxReach < pr.gap) { verd = t('cannotSpan', need); vcls = 'bad'; }
+      else if (geo.reach < pr.gap) { verd = t('onlyStretched', need); vcls = ''; }
+      else { verd = t('spansWell'); vcls = 'good'; }
+      g.innerHTML = t('closestGap', fmt(pr.gap, 1)) + ' <span class="pill ' + vcls + '">' + verd + '</span>';
+      box.appendChild(g);
+    }
 
     const tb = el('table', 'kv');
     const add = (k, v) => { const tr = el('tr'); const kc = el('td'); kc.innerHTML = k; tr.appendChild(kc); const td = el('td'); td.innerHTML = v; tr.appendChild(td); tb.appendChild(tr); };
     const bar = (x) => '<span class="pill ' + (x >= 0.66 ? 'good' : x >= 0.4 ? '' : 'bad') + '">' + Math.round(x * 100) + '%</span>';
     add(term('burialstate', t('fExposure')), bar(f.exposure) + ' · ' + (f.rel == null ? '—' : Math.round(f.rel * 100) + '% ' + t('relative')));
+    add(t('fBackbone'), bar(f.bbOpen > 15 ? 1 : f.bbOpen / 15) + ' · ' + fmt(f.bbOpen, 0) + ' Å²');
     add(term('ss', t('fFlex')), bar(f.soft) + ' · ' + t('loopFraction') + ' ' + Math.round(f.loop * 100) + '%');
     add(t('fTerminal'), bar(f.terminal) + ' · ' + t('fromTerminus', f.fromEnd));
     add(term('probe', t('fRoom')), bar(f.room) + ' · ' + fmt(f.open, 0) + ' Å²');
@@ -240,7 +334,7 @@
     const advice = [];
     if (f.rel != null && f.rel < 0.25) advice.push(t('advBuried'));
     if (f.loop < 0.5) advice.push(t('advStructured'));
-    if (f.span < 1) advice.push(t('advShort', Math.ceil((f.needed - f.reach) / 3.5)));
+    if (geo && pr.gap != null && geo.reach < pr.gap) advice.push(t('advShort', Math.ceil((pr.gap - geo.reach) / 3.5)));
     if (f.room < 0.4) advice.push(t('advCrowded'));
     if (!advice.length) advice.push(t('advGood'));
     const ul = el('p', 'small'); ul.innerHTML = advice.join('<br>');
@@ -613,7 +707,11 @@
     };
     for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => selectTab(b.dataset.tab);
     $('colorMode').onchange = () => applyStyle();
-    $('showSurf').onchange = () => applyStyle();
+    $('surfMode').onchange = () => applyStyle();
+    $('toolsBtn').onclick = () => {
+      const tv = $('viewTools'); tv.hidden = !tv.hidden;
+      $('toolsBtn').setAttribute('aria-expanded', tv.hidden ? 'false' : 'true');
+    };
     $('resetView').onclick = () => { if (state.viewer) { state.rangeHi = null; applyStyle(); state.viewer.zoomTo(); state.viewer.render(); } };
     $('zoomIn').onclick = () => { if (state.viewer) { state.viewer.zoom(1.25, 200); } };
     $('zoomOut').onclick = () => { if (state.viewer) { state.viewer.zoom(0.8, 200); } };
@@ -626,7 +724,12 @@
     $('lkSeq').oninput = () => renderLinkerProps();
     $('lkShow').onclick = () => { if (state.rangeHi) { state.rangeHi = null; applyStyle(); } else showRange(true); };
     for (const id of ['lkChain', 'lkFrom', 'lkTo']) $(id).addEventListener('change', () => showRange(false));
-    $('lkPartner').onchange = () => renderFusion();
+    $('fuGo').onclick = () => loadPartner($('fuSearch').value);
+    $('fuSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadPartner($('fuSearch').value); } });
+    $('fuPlace').onclick = () => placeFusion();
+    $('fuClear').onclick = () => clearPartner();
+    $('fuNterm').onclick = () => { if (state.partner) { $('fuRes').value = state.partner.first; } };
+    $('fuCterm').onclick = () => { if (state.partner) { $('fuRes').value = state.partner.last; } };
     bindGrip();
     const vw = $('viewer');
     vw.addEventListener('pointerdown', () => { pickedThisClick = false; });
