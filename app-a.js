@@ -44,7 +44,7 @@
 
   const state = {
     viewer: null, atoms: null, res: null, chains: null, grid: null, meta: null,
-    sel: [], focus: null, muts: new Map(), ss: null, iface: new Map(), isAF: false, chainInfo: null, rangeHi: null, annot: null, chainMeta: null, annotError: null, hiddenChains: new Set(), autoZoom: true, partner: null, partnerModel: null
+    sel: [], focus: null, muts: new Map(), ss: null, iface: new Map(), isAF: false, chainInfo: null, rangeHi: null, annot: null, chainMeta: null, annotError: null, hiddenChains: new Set(), autoZoom: true, partner: null, partnerModel: null, hostModel: null
   };
 
   // screen positions of the labels now drawn, so a tap on a label can reach
@@ -135,7 +135,7 @@
     // Hand the viewer the structure as this app parsed it, not the original
     // text: files with a blank chain column would otherwise leave every
     // chain-based selection empty, and nothing would be drawn.
-    state.viewer.addModel(toPDB(state.atoms), 'pdb');
+    state.hostModel = state.viewer.addModel(toPDB(state.atoms), 'pdb');
     applyStyle();
     state.viewer.zoomTo();
     state.viewer.render();
@@ -146,7 +146,7 @@
     const v = state.viewer.getView();
     state.viewer.removeAllModels();
     state.viewer.removeAllLabels();
-    state.viewer.addModel(toPDB(state.atoms), 'pdb');
+    state.hostModel = state.viewer.addModel(toPDB(state.atoms), 'pdb');
     applyStyle();
     state.viewer.setView(v);
     state.viewer.render();
@@ -280,7 +280,7 @@
       // through the ribbon
       v.addStyle({ chain: r.chain, resi: r.resi }, { cartoon: { color: col } });
       v.addStyle({ chain: r.chain, resi: r.resi }, { stick: { radius: isFocus ? 0.26 : 0.18, color: col } });
-      v.addStyle({ chain: r.chain, resi: r.resi }, { sphere: { scale: isFocus ? 0.42 : 0.3, color: col, opacity: 0.35 } });
+      v.addStyle({ chain: r.chain, resi: r.resi, atom: 'CA' }, { sphere: { scale: isFocus ? 0.55 : 0.4, color: col } });
       const p = r.atoms.CA || r.list[0].xyz;
       v.addLabel(r.resn + r.resi + (state.chains.size > 1 ? ' ' + r.chain : ''), {
         position: { x: p[0], y: p[1], z: p[2] },
@@ -292,16 +292,26 @@
 
     if (state.partner && state.partner.pose) { addLegend(t('partnerLbl'), '#8d6e63'); legend.classList.add('on'); }
 
-    // The surface is drawn after the styles so it can be limited to what is
-    // selected; drawn over everything it just hides the selection.
+    // One surface at a time, scoped to the host model: several surfaces with
+    // different opacities confuse the renderer.
     try {
       if (v.removeAllSurfaces) v.removeAllSurfaces();
       const sm = $('surfMode') ? $('surfMode').value : 'off';
-      if (sm === 'all') v.addSurface($3Dmol.SurfaceType.VDW, { opacity: 0.55, color: '#9fb6cc' }, { hetflag: false });
-      else if (sm === 'sel' && state.sel.length) {
+      const scope = (state.hostModel != null) ? { model: state.hostModel } : {};
+      if (sm === 'all') {
+        v.addSurface($3Dmol.SurfaceType.VDW, { opacity: 0.6, color: '#9fb6cc' },
+          Object.assign({ hetflag: false }, scope), scope);
+      } else if (sm === 'sel' && state.sel.length) {
+        const byChain = new Map();
         for (const key of state.sel) {
           const r = state.res.map.get(key); if (!r) continue;
-          v.addSurface($3Dmol.SurfaceType.VDW, { opacity: 0.75, color: '#ff9500' }, { chain: r.chain, resi: r.resi });
+          if (!byChain.has(r.chain)) byChain.set(r.chain, []);
+          byChain.get(r.chain).push(r.resi);
+        }
+        for (const [cid, resis] of byChain) {
+          const sel = Object.assign({ chain: cid, resi: resis }, scope);
+          const pr = v.addSurface($3Dmol.SurfaceType.VDW, { opacity: 0.8, color: '#ff9500' }, sel, scope);
+          if (pr && pr.catch) pr.catch(() => { });
         }
       }
     } catch (e) { showModeNote(t('surfFailed')); }
@@ -559,6 +569,31 @@
       }
       row.appendChild(cells); wrap.appendChild(row);
     }
+    // the partner's own sequence, so its attachment point can be picked here
+    if (state.partner) {
+      const pr = state.partner;
+      for (const [cid, list] of pr.chains) {
+        const aa = list.filter((r) => r.isAA);
+        if (!aa.length) continue;
+        const row = el('div', 'seqrow partnerrow');
+        row.appendChild(el('span', 'cid', (pr.label || '').slice(0, 10) || cid));
+        const cells = el('div', 'cells');
+        const cur = parseInt($('fuRes').value, 10);
+        for (const r of aa) {
+          const c = el('div', 'cell pcell' + (r.resi === cur ? ' sel' : ''), r.one);
+          c.title = r.resn + r.resi;
+          c.onclick = () => {
+            $('fuRes').value = r.resi;
+            renderSeq();
+            if (typeof renderFusion === 'function') renderFusion();
+          };
+          cells.appendChild(c);
+        }
+        row.appendChild(cells); wrap.appendChild(row);
+        break;   // one chain is enough: a fusion attaches to one end
+      }
+    }
+
     // what the marks on the strip mean
     const lg = $('seqLegend'); lg.innerHTML = '';
     const mark = (cls, label) => {
