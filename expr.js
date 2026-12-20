@@ -51,7 +51,8 @@ const EXPR = (function () {
 
   // Cell lines come back a whole cancer type at a time: one column name yields
   // every line of that type, which is how hundreds of them fit in one request.
-  const LINE_COLS = 'cell_RNA_bladder_cancer,cell_RNA_brain_cancer,cell_RNA_breast_cancer,cell_RNA_cervical_cancer,cell_RNA_colorectal_cancer,cell_RNA_endometrial_cancer,cell_RNA_eye_cancer,cell_RNA_glioma,cell_RNA_head_and_neck_cancer,cell_RNA_kidney_cancer,cell_RNA_leukemia,cell_RNA_liver_cancer,cell_RNA_lung_cancer,cell_RNA_lymphoma,cell_RNA_mesothelioma,cell_RNA_myeloma,cell_RNA_neuroblastoma,cell_RNA_non-cancerous,cell_RNA_ovarian_cancer,cell_RNA_pancreatic_cancer,cell_RNA_prostate_cancer,cell_RNA_rhabdoid,cell_RNA_sarcoma,cell_RNA_skin_cancer,cell_RNA_stomach_cancer,cell_RNA_testis_cancer,cell_RNA_thyroid_cancer,cell_RNA_uncategorized,cell_RNA_uterine_cancer,cell_RNA_bone_cancer';
+  const LINE_GROUPS = ['bladder_cancer', 'brain_cancer', 'breast_cancer', 'cervical_cancer', 'colorectal_cancer', 'endometrial_cancer', 'eye_cancer', 'glioma', 'head_and_neck_cancer', 'kidney_cancer', 'leukemia', 'liver_cancer', 'lung_cancer', 'lymphoma', 'mesothelioma', 'myeloma', 'neuroblastoma', 'non-cancerous', 'ovarian_cancer', 'pancreatic_cancer', 'prostate_cancer', 'rhabdoid', 'sarcoma', 'skin_cancer', 'stomach_cancer', 'testis_cancer', 'thyroid_cancer', 'uncategorized', 'uterine_cancer', 'bone_cancer'];
+  const LINE_COLS = LINE_GROUPS.map((g) => 'cell_RNA_' + g).join(',');
 
   const PROT_RANK = { 'high': 3, 'medium': 2, 'low': 1, 'not detected': 0 };
 
@@ -358,7 +359,43 @@ const EXPR = (function () {
       /* ---- cell lines */
       if (d.lines) {
         section(box, t('exCellLines'), t('exCellLinesHelp', Object.keys(d.lines).length));
-        box.appendChild(bars(d.lines, 'nTPM', 12));
+        box.appendChild(bars(d.lines, 'nTPM', 8));
+        /* A thousand lines in one column is a wall. The overall ranking stays,
+           and a cancer type can be opened on its own; the Atlas groups them
+           that way and that is the question people actually ask. */
+        const row = el('div', 'row gap');
+        const lab = el('label', 'fld');
+        lab.appendChild(el('span', null, t('exByCancer')));
+        const sel = document.createElement('select');
+        const o0 = document.createElement('option');
+        o0.value = ''; o0.textContent = t('dockPickRegion');
+        sel.appendChild(o0);
+        for (const g of LINE_GROUPS) {
+          const o = document.createElement('option');
+          o.value = g; o.textContent = g.replace(/_/g, ' ');
+          sel.appendChild(o);
+        }
+        const out = el('div');
+        sel.onchange = async () => {
+          out.innerHTML = '';
+          if (!sel.value) return;
+          out.appendChild(el('p', 'muted small', t('loadingExpr', sel.value.replace(/_/g, ' '))));
+          try {
+            const rec = pickRecord(await dl(d.symbol, 'cell_RNA_' + sel.value), d.symbol, d.ensg);
+            const got = harvest(rec, /^Cell line RNA - (.+) \[nTPM\]$/);
+            out.innerHTML = '';
+            const b = bars(got, 'nTPM', 10);
+            if (b) {
+              out.appendChild(el('p', 'small', t('exLinesIn', sel.value.replace(/_/g, ' '), Object.keys(got).length)));
+              out.appendChild(b);
+            } else out.appendChild(el('p', 'muted small', t('exNoLines')));
+          } catch (e) {
+            out.innerHTML = '';
+            out.appendChild(el('p', 'warn', t('accessError', e.message)));
+          }
+        };
+        lab.appendChild(sel); row.appendChild(lab);
+        box.appendChild(row); box.appendChild(out);
       }
 
       /* ---- protein summary */

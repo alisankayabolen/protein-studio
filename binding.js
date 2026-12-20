@@ -295,7 +295,31 @@ const BINDING = (function () {
     const pr = state.partner;
     box.appendChild(el('h3', null, t('dockTitle')));
     box.appendChild(el('p', 'muted small', t('dockWhat')));
-    if (!pr) { box.appendChild(el('p', 'warn', t('dockNoPartner'))); return; }
+    if (!pr) {
+      // Fetching the partner used to mean a trip to the Fusion tab, which is a
+      // different question from this one. The same search lives here now.
+      box.appendChild(el('p', 'muted small', t('dockPickPartner')));
+      const row = el('div', 'row gap');
+      const inp = document.createElement('input');
+      inp.id = 'bnPartnerSearch'; inp.type = 'search'; inp.spellcheck = false;
+      inp.placeholder = 'LDLR, GFP, P01130…';
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') searchPartner(inp.value); });
+      const go = el('button', null, t('fetchExpr'));
+      go.onclick = () => searchPartner(inp.value);
+      row.appendChild(inp); row.appendChild(go);
+      box.appendChild(row);
+      const alt = el('div', 'row gap');
+      const off = el('button', 'ghost sm', t('qLocal'));
+      off.onclick = () => loadLocalPartner('adk');
+      alt.appendChild(off);
+      box.appendChild(alt);
+      return;
+    }
+    const swap = el('div', 'row gap');
+    const other = el('button', 'ghost sm', t('dockChangePartner'));
+    other.onclick = () => { clearPartner(); render(); };
+    swap.appendChild(other);
+    box.appendChild(swap);
 
     /* Two number boxes rather than one "158-168" field: a phone opens the
        numeric keypad for a numeric field, and that keypad has no hyphen, so
