@@ -75,6 +75,7 @@
       <button data-tab="iface" data-i18n="tabIface">Arayüz</button>
       <button data-tab="fuse" data-i18n="tabFusion">Füzyon</button>
       <button data-tab="cut" data-i18n="tabCut">Kesim</button>
+      <button data-tab="bind" data-i18n="tabBind">Bağlanma</button>
       <button data-tab="exp" data-i18n="tabExpr">İfade</button>
     </nav>
 
@@ -130,6 +131,24 @@
       <div class="row gap"><button id="fuSuggestBtn" class="ghost sm" data-i18n="suggestBtn">İyi bağlanma noktalarını öner</button></div>
       <div id="fuSuggest"></div>
       <div id="lkFusion"></div>
+    </div>
+
+    <div class="tabbody" id="tab-bind" hidden>
+      <p class="muted small" data-i18n="bindIntro">Bu sekme iki zincirin birbirini ne kadar tuttuğunu ölçer ve mutasyonun bunu nasıl değiştirdiğini gösterir.</p>
+      <div id="bnControls" class="row wrap gap" hidden>
+        <label class="fld"><span data-i18n="sideA">Taraf A</span> <select id="bnA"></select></label>
+        <label class="fld"><span data-i18n="sideB">Taraf B</span> <select id="bnB"></select></label>
+        <button id="bnGo" data-i18n="compute">Hesapla</button>
+      </div>
+      <div id="bnFind" hidden>
+        <div class="row gap">
+          <input id="bnPartner" type="search" spellcheck="false" placeholder="LDLR, LRP8, LRP1…">
+          <button id="bnFindGo" data-i18n="searchPdb">PDB'de ara</button>
+        </div>
+        <div id="bnQuick" class="pickfilter"></div>
+        <div id="bnFound"></div>
+      </div>
+      <div id="bnBody"></div>
     </div>
 
     <div class="tabbody" id="tab-exp" hidden>
@@ -216,6 +235,7 @@
 <script src="annot.js"></script>
 <script src="app-b.js"></script>
 <script src="expr.js"></script>
+<script src="binding.js"></script>
 <script src="lesson.js"></script>
 </body>
 </html>

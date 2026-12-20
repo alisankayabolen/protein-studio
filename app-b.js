@@ -773,6 +773,7 @@
     for (const d of document.querySelectorAll('.tabbody')) d.hidden = d.id !== 'tab-' + name;
     if (name === 'cut') echoLinker();
     if (name === 'exp') prefillGene();
+    if (name === 'bind') BINDING.render();
     frameForTab(name);
   }
 
@@ -990,6 +991,14 @@
     $('fuSuggestBtn').onclick = () => renderSuggestions();
     $('fuNterm').onclick = () => { if (state.partner) { $('fuRes').value = state.partner.first; } };
     $('fuCterm').onclick = () => { if (state.partner) { $('fuRes').value = state.partner.last; } };
+    $('bnGo').onclick = () => BINDING.compute();
+    $('bnFindGo').onclick = () => BINDING.findWith($('bnPartner').value);
+    $('bnPartner').addEventListener('keydown', (e) => { if (e.key === 'Enter') BINDING.findWith($('bnPartner').value); });
+    for (const g of ['LDLR', 'LRP8', 'LRP1', 'APP']) {
+      const c = el('button', 'chip', g);
+      c.onclick = () => { $('bnPartner').value = g; BINDING.findWith(g); };
+      $('bnQuick').appendChild(c);
+    }
     $('exGo').onclick = () => loadExpression();
     $('exGene').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadExpression(); });
     $('fuWhere').onchange = (e) => { state.fuWhere = e.target.value; renderFusion(); };
