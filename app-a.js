@@ -44,7 +44,7 @@
 
   const state = {
     viewer: null, atoms: null, res: null, chains: null, grid: null, meta: null,
-    sel: [], focus: null, mut: null, ss: null, iface: new Map(), isAF: false, chainInfo: null, rangeHi: null
+    sel: [], focus: null, muts: new Map(), ss: null, iface: new Map(), isAF: false, chainInfo: null, rangeHi: null, annot: null, chainMeta: null, annotError: null, hiddenChains: new Set(), autoZoom: true
   };
 
   // screen positions of the labels now drawn, so a tap on a label can reach
@@ -85,7 +85,7 @@
     state.chains = P.chainsOf(state.res);
     state.grid = new P.Grid(atoms, 5.0);
     state.meta = meta || {};
-    state.sel = []; state.focus = null; state.mut = null;
+    state.sel = []; state.focus = null; state.muts = new Map();
     const aa = state.res.order.filter((r) => r.isAA);
     const mb = aa.reduce((s, r) => s + r.bmean, 0) / Math.max(1, aa.length);
     state.isAF = !!(meta && meta.source === 'alphafold') || (mb > 45 && mb <= 100 && aa.length > 20 && atoms.every((a) => a.b <= 100));
@@ -97,12 +97,14 @@
     showStructure();
     renderInfo(); renderSeq(); renderIface(); renderResidue(); renderMutate(); renderSelBar(); setupLinker();
     selectTab('info'); banner('');
+    state.annot = null; state.chainMeta = null; state.annotError = null;
+    if (typeof loadAnnotationsFor === 'function') loadAnnotationsFor(state.meta);
     return true;
   }
 
   function closeStructure() {
     state.atoms = null; state.res = null; state.chains = null; state.grid = null;
-    state.sel = []; state.focus = null; state.mut = null; state.iface = new Map(); state.chainInfo = null;
+    state.sel = []; state.focus = null; state.muts = new Map(); state.iface = new Map(); state.chainInfo = null;
     if (state.viewer) { state.viewer.removeAllModels(); state.viewer.removeAllLabels(); state.viewer.render(); }
     $('seqStrip').hidden = true; $('seqChains').innerHTML = '';
     $('legend').innerHTML = ''; $('legend').classList.remove('on');
@@ -164,7 +166,7 @@
     // Every mode paints explicit residue groups. Selecting by chain letter, or
     // by a B-factor comparison, silently matched nothing in some files and the
     // viewer then looked empty.
-    const aa = state.res.order.filter((r) => r.isAA);
+    const aa = state.res.order.filter((r) => r.isAA && !state.hiddenChains.has(r.chain));
     const paint = (groups) => {
       let drawn = 0;
       for (const g of groups) {
@@ -190,6 +192,7 @@
       let i = 0;
       const groups = [];
       for (const [cid, list] of state.chains) {
+        if (state.hiddenChains.has(cid)) { i++; continue; }
         groups.push({ color: CHAIN_COLORS[i % CHAIN_COLORS.length], label: t('chain') + ' ' + cid, res: list.filter((r) => r.isAA) });
         i++;
       }
@@ -252,6 +255,7 @@
     }
 
     v.setStyle({ hetflag: true }, { stick: { radius: 0.18, colorscheme: 'default' }, sphere: { scale: 0.26 } });
+    for (const cid of state.hiddenChains) v.setStyle({ chain: cid }, {});
 
     if (state.iface && state.iface.size) {
       const byChain = {};
@@ -273,6 +277,7 @@
       const col = isFocus ? '#ff2d55' : '#ff9500';
       // sticks plus a translucent halo, so a buried residue is still visible
       // through the ribbon
+      v.addStyle({ chain: r.chain, resi: r.resi }, { cartoon: { color: col } });
       v.addStyle({ chain: r.chain, resi: r.resi }, { stick: { radius: isFocus ? 0.26 : 0.18, color: col } });
       v.addStyle({ chain: r.chain, resi: r.resi }, { sphere: { scale: isFocus ? 0.42 : 0.3, color: col, opacity: 0.35 } });
       const p = r.atoms.CA || r.list[0].xyz;
@@ -345,6 +350,12 @@
   }
   function clearSelection() { state.sel = []; state.focus = null; afterSelectionChange(null); }
 
+  function zoomToResidue(key) {
+    const r = state.res.map.get(key);
+    if (!r || !state.viewer) return;
+    state.viewer.zoomTo({ chain: r.chain, resi: r.resi }, 400);
+  }
+
   function afterSelectionChange(scrollTo) {
     for (const c of document.querySelectorAll('.cell')) {
       c.classList.toggle('sel', state.sel.indexOf(c.dataset.key) >= 0);
@@ -355,6 +366,7 @@
       if (c) c.scrollIntoView({ block: 'nearest', inline: 'center' });
     }
     applyStyle(); renderSelBar(); renderResidue(); renderMutate(); retitleResidueTab();
+    if (scrollTo && state.autoZoom) zoomToResidue(scrollTo);
     if (document.getElementById('lkSpan')) { renderSpan(); renderFusion(); }
     if (state.focus && ['info', 'iface', 'link'].indexOf(currentTab()) >= 0) selectTab('res');
   }
@@ -368,7 +380,7 @@
     for (const key of state.sel) {
       const r = state.res.map.get(key); if (!r) continue;
       const chip = el('button', 'chip' + (key === state.focus ? ' on' : ''),
-        r.resn + r.resi + (state.chains.size > 1 ? ' ' + r.chain : ''));
+        r.resn + r.resi + (state.chains.size > 1 ? ' ' + r.chain : '') + '  ×');
       chip.title = t('selHint');
       chip.onclick = () => { if (key === state.focus) toggleResidue(key); else focusResidue(key); };
       bar.appendChild(chip);
@@ -464,6 +476,8 @@
     if (state.iface.size) add(t('ifaceResidues'), String(state.iface.size));
     b.appendChild(tb);
     b.appendChild(el('p', 'note', t('chainsExplain')));
+    if (typeof renderChainIdentities === 'function') renderChainIdentities(b);
+    if (typeof renderAnnotations === 'function') renderAnnotations(b);
 
     const row = el('div', 'row wrap gap'); row.style.marginTop = '12px';
     const cp = el('button', 'ghost sm', t('copyPdb'));
@@ -477,10 +491,10 @@
     const cl = el('button', 'ghost sm', t('closeStructure')); cl.onclick = closeStructure; row.appendChild(cl);
     b.appendChild(row);
 
-    if (state.mut) {
+    if (state.muts.size) {
       const n = el('p', 'small'); n.style.marginTop = '10px';
       n.innerHTML = '<span class="pill bad">' + t('mutationActive') + '</span> ' +
-        state.mut.fromResn + state.mut.resi + state.mut.toResn + ' — ' + t('mutShown');
+        [...state.muts.values()].map((m) => m.fromResn + m.resi + m.toResn).join(', ') + ' — ' + t('mutShown');
       b.appendChild(n);
     }
   }
@@ -489,6 +503,11 @@
     const wrap = $('seqChains'); wrap.innerHTML = '';
     if (!state.chains) { $('seqStrip').hidden = true; return; }
     $('seqStrip').hidden = false;
+    $('seqToggle').hidden = false;
+    $('seqToggle').textContent = state.seqCollapsed ? t('showSequence') : t('hideSequence');
+    wrap.hidden = !!state.seqCollapsed;
+    $('seqLegend').hidden = !!state.seqCollapsed;
+    if (state.seqCollapsed) return;
     for (const [cid, list] of state.chains) {
       const aa = list.filter((r) => r.isAA);
       if (!aa.length) continue;
@@ -503,14 +522,20 @@
       rul.appendChild(ruler); wrap.appendChild(rul);
 
       const row = el('div', 'seqrow');
-      row.appendChild(el('span', 'cid', cid));
+      const cidBtn = el('button', 'cid cidbtn' + (state.hiddenChains.has(cid) ? ' off' : ''), cid);
+      cidBtn.title = t('toggleChain');
+      cidBtn.onclick = () => {
+        if (state.hiddenChains.has(cid)) state.hiddenChains.delete(cid); else state.hiddenChains.add(cid);
+        applyStyle(); renderSeq();
+      };
+      row.appendChild(cidBtn);
       const cells = el('div', 'cells');
       for (const r of aa) {
         const c = el('div', 'cell', r.one);
         c.title = r.resn + r.resi + ' (' + cid + ')';
         c.dataset.key = r.key;
         if (state.iface.has(r.key)) c.classList.add('iface');
-        if (state.mut && state.mut.key === r.key) c.classList.add('mut');
+        if (state.muts.has(r.key)) c.classList.add('mut');
         if (state.sel.indexOf(r.key) >= 0) c.classList.add('sel');
         if (state.focus === r.key) c.classList.add('focus');
         c.onclick = () => toggleResidue(r.key);
@@ -527,7 +552,7 @@
     if (state.iface.size) mark('iface', t('legIface'));
     mark('sel', t('legSelected'));
     mark('focus', t('legFocus'));
-    if (state.mut) mark('mut', t('legMutated'));
+    if (state.muts.size) mark('mut', t('legMutated'));
   }
 
   function residueEnvironment(r, cut) {
@@ -588,6 +613,19 @@
       if (ks.length) add(term('chi', t('chiAngles')), ks.map((k) => 'χ' + k + ' ' + fmt(chis[k], 0) + '°').join(',  '));
     }
     b.appendChild(tb);
+
+    if (typeof featuresAt === 'function') {
+      const fs = featuresAt(r.resi);
+      if (fs.length) {
+        const row = el('p', 'small'); row.style.margin = '8px 0 0';
+        row.innerHTML = fs.map((f) => '<span class="ftag ' + ((FEATURE_STYLE[f.type] || {}).cls || 'reg') + '">' +
+          featureLabel(f) + '</span>').join(' ');
+        b.appendChild(row);
+      }
+      if (isTransmembrane(r.resi)) {
+        const w = el('p', 'small warnbox'); w.textContent = t('tmResidue'); b.appendChild(w);
+      }
+    }
 
     const env = residueEnvironment(r, 4.5);
     b.appendChild(el('h3', null, t('neighbours')));
@@ -653,35 +691,52 @@
     const r = state.focus && state.res ? state.res.map.get(state.focus) : null;
     const ok = r && r.isAA;
     $('mutEmpty').textContent = (r && r.het) ? t('notAminoAcid') : t('mutEmpty');
-    $('mutEmpty').hidden = !!ok; $('mutBody').hidden = !ok;
-    if (!ok) return;
+    $('mutEmpty').hidden = !!ok || state.muts.size > 0;
+    $('mutBody').hidden = !ok && !state.muts.size;
     const b = $('mutBody'); b.innerHTML = '';
+
+    // every mutation in place, at the top, each one revertible on its own
+    if (state.muts.size) {
+      const head = el('div', 'row wrap gap mutlist');
+      head.appendChild(el('span', 'muted small', t('activeMutations') + ' (' + state.muts.size + ')'));
+      for (const [key, m] of state.muts) {
+        const chip = el('button', 'chip mutchip' + (key === state.focus ? ' on' : ''),
+          m.fromResn + m.resi + m.toResn + (state.chains.size > 1 ? ' ' + m.chain : '') + '  ×');
+        chip.title = t('revertOne');
+        chip.onclick = () => restoreOne(key);
+        head.appendChild(chip);
+      }
+      if (state.muts.size > 1) {
+        const all = el('button', 'chip clear', t('revertAll'));
+        all.onclick = () => restoreAll();
+        head.appendChild(all);
+      }
+      b.appendChild(head);
+    }
+    if (!ok) return;
+
     b.appendChild(el('h3', null, r.resn + r.resi + (state.chains.size > 1 ? ' (' + r.chain + ')' : '') + ' → '));
     const grid = el('div', 'aa');
+    const here = state.muts.get(r.key);
     for (const one of AA_ORDER) {
       const three = P.AA1to3[one];
       const btn = el('button', null, one + ' ' + three.charAt(0) + three.slice(1).toLowerCase());
-      if (three === r.resn) btn.classList.add('cur');
-      if (state.mut && state.mut.key === r.key && state.mut.toResn === three) btn.classList.add('on');
-      btn.onclick = () => doMutate(r, three);
+      if (three === (here ? here.fromResn : r.resn)) btn.classList.add('cur');
+      if (here && here.toResn === three) btn.classList.add('on');
+      btn.onclick = () => (here && here.toResn === three) ? restoreOne(r.key) : doMutate(r, three);
       grid.appendChild(btn);
     }
     b.appendChild(grid);
-    if (state.mut && state.mut.key === r.key) renderMutResult(b, r);
+    if (here) renderMutResult(b, r);
     else b.appendChild(el('p', 'muted small', t('mutPrompt')));
-    if (state.mut) {
-      const undo = el('button', 'ghost', t('undoMut'));
-      undo.style.marginTop = '12px'; undo.onclick = () => restoreOriginal();
-      b.appendChild(undo);
-    }
   }
 
   function doMutate(r, toResn) {
     busy(true);
     setTimeout(() => {
       try {
-        if (state.mut) restoreOriginal(true);
-        const r2 = state.res.map.get(state.focus);
+        if (state.muts.has(r.key)) restoreOne(r.key, true);
+        const r2 = state.res.map.get(r.key);
         const bb = { N: r2.atoms.N, CA: r2.atoms.CA, C: r2.atoms.C };
         if (!bb.N || !bb.CA || !bb.C) { banner(t('noBackbone'), true); busy(false); return; }
         const before = {
@@ -689,16 +744,21 @@
           iface: state.iface.has(r2.key) ? [...state.iface.get(r2.key).partners] : []
         };
         const rots = P.rotamers(toResn, bb, state.grid, new Set([r2.key]));
-        state.mut = { key: r2.key, resi: r2.resi, chain: r2.chain, fromResn: r2.resn, toResn, rots, idx: 0, before, originalAtoms: r2.list.slice() };
-        applyRotamer(0);
+        state.muts.set(r2.key, {
+          key: r2.key, resi: r2.resi, chain: r2.chain, fromResn: r2.resn, toResn: toResn,
+          rots: rots, idx: 0, before: before, originalAtoms: r2.list.slice()
+        });
+        applyRotamer(r2.key, 0);
       } catch (e) { banner(t('mutFailed', e.message), true); }
       busy(false);
     }, 10);
   }
 
-  function applyRotamer(idx) {
-    const m = state.mut; m.idx = idx;
-    const rot = m.rots[idx], r = state.res.map.get(m.key);
+  // Swap one residue's side chain for the chosen rotamer, in place.
+  function applyRotamer(key, idx) {
+    const m = state.muts.get(key); if (!m) return;
+    m.idx = idx;
+    const rot = m.rots[idx], r = state.res.map.get(key);
     const keepBB = ['N', 'CA', 'C', 'O', 'OXT'];
     const newList = [];
     for (const a of m.originalAtoms) if (keepBB.indexOf(a.name) >= 0) { a.resn = m.toResn; newList.push(a); }
@@ -707,34 +767,42 @@
       xyz: rot.built[nm], b: r.bmean, het: false,
       elem: nm.charAt(0) === 'S' ? 'S' : nm.charAt(0), res: r, built: true
     });
+    spliceResidue(r, newList, m.toResn);
+    refreshAfterEdit();
+  }
+
+  function restoreOne(key, silent) {
+    const m = state.muts.get(key); if (!m) return;
+    const r = state.res.map.get(key);
+    for (const a of m.originalAtoms) a.resn = m.fromResn;
+    spliceResidue(r, m.originalAtoms, m.fromResn);
+    state.muts.delete(key);
+    if (!silent) refreshAfterEdit();
+  }
+  function restoreAll() {
+    for (const key of [...state.muts.keys()]) restoreOne(key, true);
+    refreshAfterEdit();
+  }
+
+  // Put a residue's new atom list back where the old one was, so the chain
+  // stays in order when the structure is written out again.
+  function spliceResidue(r, newList, resn) {
     const first = state.atoms.findIndex((a) => a.res === r);
     const rest = state.atoms.filter((a) => a.res !== r);
     state.atoms = rest.slice(0, first).concat(newList, rest.slice(first));
-    r.resn = m.toResn; r.one = P.AA3to1[m.toResn] || 'X'; r.list = newList; r.atoms = {};
+    r.resn = resn; r.one = P.AA3to1[resn] || 'X'; r.list = newList; r.atoms = {};
     for (const a of newList) r.atoms[a.name] = a.xyz;
+  }
+
+  function refreshAfterEdit() {
     state.grid = new P.Grid(state.atoms, 5.0);
     if (state.chains.size > 1) state.iface = P.interfaceResidues(state.atoms.filter((a) => !a.het), state.grid, 5.0);
     reloadFromAtoms();
     renderSeq(); renderResidue(); renderMutate(); renderInfo(); renderIface(); renderSelBar();
   }
 
-  function restoreOriginal(silent) {
-    const m = state.mut; if (!m) return;
-    const r = state.res.map.get(m.key);
-    const first = state.atoms.findIndex((a) => a.res === r);
-    const rest = state.atoms.filter((a) => a.res !== r);
-    for (const a of m.originalAtoms) a.resn = m.fromResn;
-    state.atoms = rest.slice(0, first).concat(m.originalAtoms, rest.slice(first));
-    r.resn = m.fromResn; r.one = P.AA3to1[m.fromResn] || 'X'; r.list = m.originalAtoms; r.atoms = {};
-    for (const a of m.originalAtoms) r.atoms[a.name] = a.xyz;
-    state.mut = null;
-    state.grid = new P.Grid(state.atoms, 5.0);
-    if (state.chains.size > 1) state.iface = P.interfaceResidues(state.atoms.filter((a) => !a.het), state.grid, 5.0);
-    if (!silent) { reloadFromAtoms(); renderSeq(); renderResidue(); renderMutate(); renderInfo(); renderIface(); renderSelBar(); }
-  }
-
   function renderMutResult(b, r) {
-    const m = state.mut, rot = m.rots[m.idx];
+    const m = state.muts.get(r.key), rot = m.rots[m.idx];
     const pa = P.AAPROPS[m.fromResn], pb = P.AAPROPS[m.toResn];
     const { contacts } = P.clashEnergy(rot.built, state.grid, new Set([m.key]));
     const bad = [];
@@ -764,7 +832,7 @@
     const nav = el('div', 'row gap'); nav.style.marginTop = '8px';
     const prev = el('button', 'ghost sm', t('prevRot')), next = el('button', 'ghost sm', t('nextRot'));
     prev.disabled = m.idx === 0; next.disabled = m.idx >= m.rots.length - 1;
-    prev.onclick = () => applyRotamer(m.idx - 1); next.onclick = () => applyRotamer(m.idx + 1);
+    prev.onclick = () => applyRotamer(m.key, m.idx - 1); next.onclick = () => applyRotamer(m.key, m.idx + 1);
     nav.appendChild(prev); nav.appendChild(next); b.appendChild(nav);
 
     if (bad.length) {
