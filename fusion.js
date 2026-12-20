@@ -192,3 +192,71 @@ function partnerPDB(partner, pose, usedChains) {
   out.push('END');
   return { text: out.join('\n'), chains: Object.values(remap) };
 }
+
+/* A site-directed rigid search.
+
+   This is not docking. Docking searches six dimensions with an energy
+   function and lets side chains move; this holds both molecules rigid and
+   searches only the orientations that keep two named patches facing each
+   other, then slides them together until they touch. It answers one narrow
+   question: if these two surfaces are the ones that meet, what would the
+   contact look like. Everything it reports (buried area, salt bridges,
+   clashes) is measured on that arrangement, so the measurements are exact
+   even though the arrangement is a guess.
+
+   It is worth something only because the sites are given, not found. Told the
+   wrong patch, it will dutifully bring the wrong patch together. */
+function searchPoses(hostGridCA, hostSite, partner, partnerSite, opts) {
+  opts = opts || {};
+  const spins = opts.spins || 24, tilts = opts.tilts || 5;
+  const tiltMax = opts.tiltMax == null ? 0.44 : opts.tiltMax;   // about 25 degrees
+  const nH = hostSite.normal, anchorH = hostSite.anchor;
+  const nP = partnerSite.normal, anchorP = partnerSite.anchor;
+  const base = alignRotation(nP, V.mul(nH, -1));
+  const partnerCA = partner.atoms.filter((a) => a.name === 'CA').map((a) => a.xyz);
+  if (!partnerCA.length) return [];
+  const seed = Math.abs(nH[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const perp = V.unit(V.cross(seed, nH));
+  const CUT = 5.2;
+  const out = [];
+  for (let ti = 0; ti < tilts; ti++) {
+    const phi = tilts === 1 ? 0 : (-tiltMax + (2 * tiltMax * ti) / (tilts - 1));
+    for (let i = 0; i < spins; i++) {
+      const theta = (2 * Math.PI * i) / spins;
+      const rot = (p) => {
+        let v = V.sub(p, anchorP);
+        v = rotateAbout(v, base.k, base.a);
+        v = rotateAbout(v, perp, phi);
+        v = rotateAbout(v, nH, theta);
+        return v;
+      };
+      const rotated = partnerCA.map(rot);
+      const ok = (d) => {
+        const off = V.add(anchorH, V.mul(nH, d));
+        for (const v of rotated) if (hostGridCA.near(V.add(off, v), CUT).length) return false;
+        return true;
+      };
+      let lo = 0, hi = 12;
+      while (!ok(hi) && hi < 600) hi *= 1.6;
+      if (hi >= 600) continue;
+      for (let k = 0; k < 16; k++) { const mid = (lo + hi) / 2; if (ok(mid)) hi = mid; else lo = mid; }
+      const off = V.add(anchorH, V.mul(nH, hi));
+      out.push({ gap: hi, theta: theta, phi: phi, map: (p) => V.add(off, rot(p)) });
+    }
+  }
+  return out;
+}
+
+// Centroid of a set of residues and the direction pointing away from the body
+// there: the patch a search is told to bring to the other molecule.
+function siteFrame(residues, allXyz) {
+  const pts = [];
+  for (const r of residues) for (const a of r.list) pts.push(a.xyz);
+  if (!pts.length) return null;
+  let c = [0, 0, 0];
+  for (const p of pts) c = V.add(c, p);
+  c = V.mul(c, 1 / pts.length);
+  const body = centroidOf(allXyz);
+  const v = V.sub(c, body);
+  return { anchor: c, normal: V.norm(v) < 1e-6 ? [0, 0, 1] : V.unit(v) };
+}

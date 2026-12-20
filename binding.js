@@ -54,7 +54,16 @@ const BINDING = (function () {
 
   /* Measure one interface. `A` and `B` are sets of chain ids. */
   function measure(res, A, B) {
-    const atomsA = atomsOfChains(res, A), atomsB = atomsOfChains(res, B);
+    return measureSets(residuesOfChains(res, A), residuesOfChains(res, B),
+                       [...A].join('+'), [...B].join('+'));
+  }
+
+  /* The same measurement over two explicit residue lists, so a pose produced
+     by the search can be measured exactly like a deposited complex. */
+  function measureSets(resA, resB, labelA, labelB) {
+    const atomsA = [], atomsB = [];
+    for (const r of resA) for (const a of r.list) atomsA.push(a);
+    for (const r of resB) for (const a of r.list) atomsB.push(a);
     if (!atomsA.length || !atomsB.length) return null;
     const all = atomsA.concat(atomsB);
 
@@ -65,8 +74,8 @@ const BINDING = (function () {
 
     // who holds it: the same subtraction, residue by residue
     const share = [];
-    for (const [side, set, gFree] of [['A', A, gA], ['B', B, gB]]) {
-      for (const r of residuesOfChains(res, set)) {
+    for (const [side, list, gFree] of [['A', resA, gA], ['B', resB, gB]]) {
+      for (const r of list) {
         if (!r.isAA) continue;
         const d = P.atomSASA(r.list, gFree, 1.4).total - P.atomSASA(r.list, gAB, 1.4).total;
         if (d > 1) share.push({ side: side, r: r, d: d });
@@ -100,8 +109,91 @@ const BINDING = (function () {
       share: share, nIface: share.length,
       salt: salt, polar: polar, apolar: apolar, clash: clash,
       saltPairs: uniqPairs(salt), polarPairs: uniqPairs(polar), clashPairs: uniqPairs(clash),
-      chainsA: [...A].join('+'), chainsB: [...B].join('+')
+      chainsA: labelA, chainsB: labelB
     };
+  }
+
+
+  /* ------------------------------------------- site-directed rough placing */
+
+  const CHARGE = { ASP: -1, GLU: -1, LYS: 1, ARG: 1, HIS: 0.5 };
+
+  function chargedPoints(residues) {
+    const out = [];
+    for (const r of residues) {
+      const q = CHARGE[r.resn]; if (!q) continue;
+      const names = POS_N[r.resn] || NEG_O[r.resn] || [];
+      let pts = r.list.filter((a) => names.indexOf(a.name) >= 0);
+      if (!pts.length && r.atoms.CB) pts = r.list.filter((a) => a.name === 'CB');
+      for (const a of pts) out.push({ xyz: a.xyz, q: q });
+    }
+    return out;
+  }
+
+  // A moved copy of the partner's residues, so a pose can be measured exactly
+  // like a deposited complex. The originals are untouched.
+  function movedResidues(partnerRes, pose) {
+    return partnerRes.map((r) => ({
+      resn: r.resn, resi: r.resi, chain: 'Z', key: 'Z|' + r.resi, isAA: r.isAA, bmean: r.bmean,
+      atoms: r.atoms,
+      list: r.list.map((a) => ({ name: a.name, elem: a.elem, resn: a.resn, resi: a.resi, chain: 'Z', xyz: pose.map(a.xyz) }))
+    }));
+  }
+
+  /* Bring two named patches together and measure what the contact would be.
+     The cheap pass ranks every orientation by how much surface comes into
+     range and whether the charges across it complement each other; only the
+     best handful are measured properly, since the exact measurement is the
+     expensive part. */
+  function dock(hostRes, hostSite, partner, partnerRes, partnerSite, opts) {
+    opts = opts || {};
+    const hostAtoms = [];
+    for (const r of hostRes) for (const a of r.list) hostAtoms.push(a);
+    const hostCA = hostAtoms.filter((a) => a.name === 'CA');
+    if (!hostCA.length) return null;
+    const gCA = new P.Grid(hostCA, 6);
+    const fH = siteFrame(hostSite, hostAtoms.map((a) => a.xyz));
+    const fP = siteFrame(partnerSite, partner.atoms.map((a) => a.xyz));
+    if (!fH || !fP) return null;
+
+    const poses = searchPoses(gCA, fH, partner, fP, { spins: opts.spins || 24, tilts: opts.tilts || 5 });
+    if (!poses.length) return null;
+
+    const pCA = partner.atoms.filter((a) => a.name === 'CA').map((a) => a.xyz);
+    const hostQ = chargedPoints(hostRes);
+    const gQ = hostQ.length ? new P.Grid(hostQ, 10) : null;
+    const pQ = chargedPoints(partnerRes);
+
+    for (const pose of poses) {
+      let touch = 0, clash = 0, good = 0, bad = 0;
+      for (const p of pCA) {
+        const q = pose.map(p);
+        touch += gCA.near(q, 9).length;
+        clash += gCA.near(q, 4.2).length;
+      }
+      if (gQ) for (const c of pQ) {
+        const q = pose.map(c.xyz);
+        for (const i of gQ.near(q, 8)) {
+          const h = gQ.atoms[i];
+          if (h.q * c.q < 0) good++; else bad++;
+        }
+      }
+      pose.cheap = touch + 6 * (good - bad) - 20 * clash;
+      pose.touch = touch;
+    }
+    poses.sort((a, b) => b.cheap - a.cheap);
+
+    const tried = [];
+    for (const pose of poses.slice(0, opts.exact || 5)) {
+      const moved = movedResidues(partnerRes, pose);
+      const m = measureSets(hostRes, moved, t('thisProtein'), t('partnerLbl'));
+      if (!m) continue;
+      m.score = m.bsa - 40 * m.clashPairs.size + 80 * m.saltPairs.size;
+      tried.push({ pose: pose, m: m });
+    }
+    if (!tried.length) return null;
+    tried.sort((a, b) => b.m.score - a.m.score);
+    return { best: tried[0], tried: tried, nPoses: poses.length };
   }
 
   /* ------------------------------------------------------- known complexes */
@@ -131,6 +223,50 @@ const BINDING = (function () {
     return (d.result_set || []).map((x) => x.identifier);
   }
 
+  /* A hit that contains both proteins is not necessarily a complex. A chimera
+     carries both in ONE chain, and measuring an "interface" there would be
+     meaningless — that is a fusion, and it belongs in the Fusion tab. So each
+     hit is opened far enough to see whether the two accessions sit on separate
+     polymer entities or on the same one. */
+  async function classifyEntry(id, accA, accB) {
+    const base = 'https://data.rcsb.org/rest/v1/core/';
+    const entry = await NET.json(base + 'entry/' + id);
+    const title = ((entry.struct || {}).title) || '';
+    const eids = ((entry.rcsb_entry_container_identifiers || {}).polymer_entity_ids) || [];
+    const ents = [];
+    for (const eid of eids) {
+      let e = null;
+      try { e = await NET.json(base + 'polymer_entity/' + id + '/' + eid); } catch (_) { continue; }
+      const accs = new Set();
+      for (const al of (e.rcsb_polymer_entity_align || [])) {
+        if (/uniprot/i.test(al.reference_database_name || '') && al.reference_database_accession)
+          accs.add(String(al.reference_database_accession).toUpperCase());
+      }
+      for (const r of ((e.rcsb_polymer_entity_container_identifiers || {}).reference_sequence_identifiers || [])) {
+        if (/uniprot/i.test(r.database_name || '') && r.database_accession)
+          accs.add(String(r.database_accession).toUpperCase());
+      }
+      ents.push({
+        eid: eid, accs: accs,
+        chains: ((e.rcsb_polymer_entity_container_identifiers || {}).auth_asym_ids) || [],
+        name: ((e.rcsb_polymer_entity || {}).pdbx_description) || ''
+      });
+    }
+    const A = String(accA).toUpperCase(), B = String(accB).toUpperCase();
+    const onlyA = ents.filter((e) => e.accs.has(A) && !e.accs.has(B));
+    const onlyB = ents.filter((e) => e.accs.has(B) && !e.accs.has(A));
+    const both = ents.filter((e) => e.accs.has(A) && e.accs.has(B));
+    let kind = 'unclear';
+    if (onlyA.length && onlyB.length) kind = 'complex';
+    else if (both.length) kind = 'fusion';
+    return {
+      id: id, title: title, kind: kind,
+      chainA: (onlyA[0] || {}).chains ? onlyA[0].chains[0] : null,
+      chainB: (onlyB[0] || {}).chains ? onlyB[0].chains[0] : null,
+      fusionName: (both[0] || {}).name || ''
+    };
+  }
+
   // A gene symbol or name to a reviewed human accession, through UniProt.
   async function resolveAccession(q) {
     q = (q || '').trim();
@@ -152,6 +288,120 @@ const BINDING = (function () {
 
 
   /* ------------------------------------------------------------------ UI */
+  /* The rough-placing panel. It appears only when a partner has been fetched
+     in the Fusion tab, because without a second molecule there is nothing to
+     bring together. */
+  function renderDockPanel(box) {
+    const pr = state.partner;
+    box.appendChild(el('h3', null, t('dockTitle')));
+    box.appendChild(el('p', 'muted small', t('dockWhat')));
+    if (!pr) { box.appendChild(el('p', 'warn', t('dockNoPartner'))); return; }
+
+    const row = el('div', 'row wrap gap');
+    const mk = (id, label, ph, val) => {
+      const l = el('label', 'fld');
+      l.appendChild(el('span', null, label));
+      const i = document.createElement('input');
+      i.id = id; i.type = 'text'; i.placeholder = ph; i.value = val || '';
+      i.setAttribute('inputmode', 'numeric');
+      l.appendChild(i); row.appendChild(l);
+      return i;
+    };
+    mk('dkHost', t('dockHostSite'), '158-168', defaultHostSite());
+    mk('dkPartner', t('dockPartnerSite'), '1-50', '');
+    const go = el('button', null, t('dockGo'));
+    go.id = 'dkGo';
+    go.onclick = () => runDock();
+    row.appendChild(go);
+    box.appendChild(row);
+    box.appendChild(el('p', 'muted small', t('dockSiteHelp', pr.label || '', pr.first + '–' + pr.last)));
+    box.appendChild(el('div', null)).id = 'dkOut';
+  }
+
+  // A sensible starting guess for the patch on this protein: whatever is
+  // selected, else the region UniProt calls a binding region.
+  function defaultHostSite() {
+    if (state.sel && state.sel.size) {
+      const ns = [...state.sel].map((k) => (state.res.map.get(k) || {}).resi).filter((x) => x != null);
+      if (ns.length) return Math.min.apply(null, ns) + '-' + Math.max.apply(null, ns);
+    }
+    const f = ((state.annot && state.annot.features) || []).find((x) =>
+      x.type === 'Region' && /bind|receptor|interact/i.test(x.desc || ''));
+    return f ? f.start + '-' + f.end : '';
+  }
+
+  function parseRange(v) {
+    const m = /^\s*(\d+)\s*[-–]\s*(\d+)\s*$/.exec(v || '');
+    if (m) return [parseInt(m[1], 10), parseInt(m[2], 10)];
+    const n = parseInt(v, 10);
+    return isFinite(n) ? [n, n] : null;
+  }
+
+  function runDock() {
+    const pr = state.partner;
+    const out = $('dkOut'); if (!out) return;
+    out.innerHTML = '';
+    const hr = parseRange($('dkHost').value), prr = parseRange($('dkPartner').value);
+    if (!hr || !prr) { out.appendChild(el('p', 'warn', t('dockNeedSites'))); return; }
+    const chain = [...state.chains.keys()][0];
+    const hostRes = state.res.order.filter((r) => r.isAA && r.chain === chain);
+    const hostSite = hostRes.filter((r) => r.resi >= hr[0] && r.resi <= hr[1]);
+    const partnerRes = [...pr.res.map.values()].filter((r) => r.isAA);
+    const partnerSite = partnerRes.filter((r) => r.resi >= prr[0] && r.resi <= prr[1]);
+    if (!hostSite.length || !partnerSite.length) { out.appendChild(el('p', 'warn', t('dockEmptySite'))); return; }
+    busy(true);
+    setTimeout(() => {
+      try {
+        const r = dock(hostRes, hostSite, pr, partnerRes, partnerSite, {});
+        if (!r) { out.appendChild(el('p', 'warn', t('dockFailed'))); busy(false); return; }
+        pr.pose = r.best.pose;
+        pr.dock = r.best.m;
+        try { drawPartner(); } catch (_) { }
+        drawDock(out, r, hr, prr);
+      } catch (e) {
+        out.appendChild(el('p', 'warn', String(e.message)));
+      }
+      busy(false);
+    }, 10);
+  }
+
+  function drawDock(out, r, hr, prr) {
+    const m = r.best.m;
+    out.innerHTML = '';
+    out.appendChild(el('p', 'small', t('dockFound', r.nPoses, hr[0] + '–' + hr[1], prr[0] + '–' + prr[1])));
+    const tb = el('table', 'kv');
+    const add = (k, v) => { const tr = el('tr'); const a = el('td'); a.innerHTML = k; tr.appendChild(a); const b = el('td'); b.innerHTML = v; tr.appendChild(b); tb.appendChild(tr); };
+    add(term('bsa', t('bsaLbl')), fmt0(m.bsa) + ' Å²');
+    add(t('ifaceResidues'), m.nIface);
+    add(t('saltBridges'), m.saltPairs.size);
+    add(t('polarContacts'), m.polarPairs.size);
+    add(t('ifaceClashes'), m.clashPairs.size);
+    out.appendChild(tb);
+    if (m.saltPairs.size) {
+      out.appendChild(el('p', 'small', t('saltBridges') + ': ' + [...m.saltPairs.values()].slice(0, 6).join(', ')));
+    }
+    out.appendChild(el('h3', null, t('bindHolders')));
+    const tb2 = el('table', 'data');
+    tb2.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('side') + '</th><th>' + t('buriedHere') + '</th></tr>';
+    for (const x of m.share.slice(0, 10)) {
+      const tr = el('tr');
+      tr.innerHTML = '<td>' + x.r.resn + x.r.resi + '</td><td>' + (x.side === 'A' ? t('thisProtein') : t('partnerLbl')) + '</td><td>' + fmt0(x.d) + ' Å²</td>';
+      tb2.appendChild(tr);
+    }
+    out.appendChild(tb2);
+    // what the alternatives looked like: a single standout pose means more
+    // than a best-of-many that barely beat the rest
+    if (r.tried.length > 1) {
+      // Ordered by score, not by area alone, so show what the score was made
+      // of; otherwise a smaller area sitting above a larger one looks wrong.
+      const vals = r.tried.map((x) => Math.round(x.m.bsa) + ' Å² (' +
+        x.m.saltPairs.size + '×' + t('saltShort') + ', ' + x.m.clashPairs.size + '×' + t('clashShort') + ')');
+      out.appendChild(el('p', 'muted small', t('dockAlts', r.tried.length, vals.join(' · '))));
+    }
+    out.appendChild(el('p', 'note', t('dockCaveat')));
+  }
+
+
 
   const fmt0 = (x) => Math.round(x).toLocaleString();
   const resLabel = (r) => r.resn + r.resi + ' ' + r.chain;
@@ -186,10 +436,17 @@ const BINDING = (function () {
     box.innerHTML = '';
     if (!state.atoms) { box.appendChild(el('p', 'muted small', t('bindNoStructure'))); return; }
     chainBoxes();
+    if (state.bindPending) {
+      const q = state.bindPending; state.bindPending = null;
+      const ids = [...state.chains.keys()];
+      if (q.a && ids.indexOf(q.a) >= 0) $('bnA').value = q.a;
+      if (q.b && ids.indexOf(q.b) >= 0) $('bnB').value = q.b;
+    }
     const multi = state.chains.size > 1;
     $('bnControls').hidden = !multi;
-    if (!multi) { renderSingle(box); return; }
+    if (!multi) { renderSingle(box); renderDockPanel(box); return; }
     box.appendChild(el('p', 'muted small', t('bindHint')));
+    renderDockPanel(box);
   }
 
   // One chain only: nothing to measure, so show where binding is annotated and
@@ -239,14 +496,43 @@ const BINDING = (function () {
         out.appendChild(el('p', 'warn', t('bindNoComplex')));
         out.appendChild(el('p', 'note', t('bindNoComplexNote')));
       } else {
-        const row = el('div', 'pickfilter');
-        for (const id of ids) {
-          const c = el('button', 'chip', id);
-          c.onclick = () => { $('q').value = id; loadPDBID(id); };
-          row.appendChild(c);
+        const note = el('p', 'small', t('bindSorting', ids.length));
+        out.appendChild(note);
+        const look = ids.slice(0, 10);
+        const groups = { complex: [], fusion: [], unclear: [] };
+        for (const id of look) {
+          try { const c = await classifyEntry(id, (self && self.acc) || acc, partner.acc); groups[c.kind].push(c); }
+          catch (_) { groups.unclear.push({ id: id, title: '', kind: 'unclear' }); }
         }
-        out.appendChild(el('p', 'small', t('bindFoundN', ids.length)));
-        out.appendChild(row);
+        note.textContent = t('bindFoundN', ids.length) +
+          (ids.length > look.length ? ' ' + t('bindFirstN', look.length) : '');
+
+        const section = (kind, head, help, onPick) => {
+          const list = groups[kind];
+          if (!list.length) return;
+          out.appendChild(el('h3', null, head));
+          out.appendChild(el('p', 'muted small', help));
+          const tb = el('table', 'data');
+          for (const c of list) {
+            const tr = el('tr', 'click');
+            tr.innerHTML = '<td><b>' + c.id + '</b>' +
+              (c.chainA && c.chainB ? ' <span class="muted small">' + c.chainA + ' / ' + c.chainB + '</span>' : '') +
+              '<br><span class="muted small">' + (c.title || c.fusionName || '') + '</span></td>';
+            tr.onclick = () => onPick(c);
+            tb.appendChild(tr);
+          }
+          out.appendChild(tb);
+        };
+        section('complex', t('bindGrpComplex'), t('bindGrpComplexHelp'), (c) => {
+          state.bindPending = { a: c.chainA, b: c.chainB };
+          $('q').value = c.id; loadPDBID(c.id);
+        });
+        section('fusion', t('bindGrpFusion'), t('bindGrpFusionHelp'), (c) => {
+          $('q').value = c.id; loadPDBID(c.id); selectTab('fuse');
+        });
+        section('unclear', t('bindGrpUnclear'), t('bindGrpUnclearHelp'), (c) => {
+          $('q').value = c.id; loadPDBID(c.id);
+        });
       }
       out.appendChild(el('p', 'note', t('bindSearchSource')));
     } catch (e) {
@@ -347,8 +633,8 @@ const BINDING = (function () {
 
   return {
     measure: measure,
-    findComplexes: findComplexes,
+    findComplexes: findComplexes, classifyEntry: classifyEntry,
     resolveAccession: resolveAccession,
-    render: render, compute: compute, findWith: findWith
+    render: render, compute: compute, findWith: findWith, dock: dock, runDock: runDock
   };
 })();
