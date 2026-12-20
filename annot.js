@@ -173,7 +173,7 @@ function zoomToRange(a, z) {
 
 // Fetched after the structure is drawn; failures are silent on screen.
 async function loadAnnotationsFor(meta) {
-  state.annot = null; state.chainMeta = null;
+  state.annot = null; state.chainMeta = null; state.expr = null;
   try {
     if (meta && meta.source === 'alphafold' && meta.accession) {
       state.annot = await fetchUniProtAnnotations(meta.accession);
@@ -181,7 +181,49 @@ async function loadAnnotationsFor(meta) {
       const r = await fetchPDBChains(meta.accession);
       state.chainMeta = r.chains;
       if (r.title) { state.meta.title = r.title; }
+      await addGeneNames(state.chainMeta);
     }
   } catch (e) { state.annotError = e.message; }
   renderInfo(); renderResidue();
+}
+
+
+/* A chain is called A or B in the file, which says nothing about what it is.
+   One UniProt query turns the accessions the entry maps to into gene symbols,
+   so the sequence strip and the binding tab can name the molecules instead of
+   their letters. */
+async function addGeneNames(chains) {
+  if (!chains) return;
+  const accs = [...new Set(Object.values(chains).map((c) => c.uniprot).filter(Boolean))];
+  if (!accs.length) return;
+  try {
+    const q = accs.map((a) => 'accession:' + a).join(' OR ');
+    const d = await NET.json('https://rest.uniprot.org/uniprotkb/search?query=' +
+      encodeURIComponent(q) + '&fields=accession,gene_names&size=' + Math.min(25, accs.length));
+    const byAcc = {};
+    for (const r of (d.results || [])) {
+      const g = ((r.genes || [])[0] || {}).geneName;
+      if (g && g.value) byAcc[r.primaryAccession] = g.value;
+    }
+    for (const c of Object.values(chains)) if (c.uniprot && byAcc[c.uniprot]) c.gene = byAcc[c.uniprot];
+  } catch (_) { /* names are a nicety; the app works without them */ }
+}
+
+// What to call a chain on screen: its gene symbol where one is known, else the
+// letter the file uses. The letter is kept alongside when several chains share
+// a gene, as in a homodimer, so the two can still be told apart.
+function moleculeName(cid, withLetter) {
+  const m = (state.chainMeta || {})[cid];
+  let g = (m && (m.gene || null)) || null;
+  if (!g && state.annot && state.annot.gene && state.chains && state.chains.size === 1) g = state.annot.gene;
+  if (!g && state.annot && state.annot.gene && !state.chainMeta) g = state.annot.gene;
+  if (!g) return cid;
+  if (!withLetter) return g;
+  let shared = 0;
+  for (const c of (state.chains ? state.chains.keys() : [])) {
+    const mm = (state.chainMeta || {})[c];
+    const gg = (mm && mm.gene) || ((!state.chainMeta && state.annot) ? state.annot.gene : null);
+    if (gg === g) shared++;
+  }
+  return shared > 1 ? g + ' ' + cid : g;
 }

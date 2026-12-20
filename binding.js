@@ -54,8 +54,8 @@ const BINDING = (function () {
 
   /* Measure one interface. `A` and `B` are sets of chain ids. */
   function measure(res, A, B) {
-    return measureSets(residuesOfChains(res, A), residuesOfChains(res, B),
-                       [...A].join('+'), [...B].join('+'));
+    const nm = (set) => [...set].map((c) => moleculeName(c, true)).join(' + ');
+    return measureSets(residuesOfChains(res, A), residuesOfChains(res, B), nm(A), nm(B));
   }
 
   /* The same measurement over two explicit residue lists, so a pose produced
@@ -297,23 +297,63 @@ const BINDING = (function () {
     box.appendChild(el('p', 'muted small', t('dockWhat')));
     if (!pr) { box.appendChild(el('p', 'warn', t('dockNoPartner'))); return; }
 
-    const row = el('div', 'row wrap gap');
-    const mk = (id, label, ph, val) => {
-      const l = el('label', 'fld');
-      l.appendChild(el('span', null, label));
-      const i = document.createElement('input');
-      i.id = id; i.type = 'text'; i.placeholder = ph; i.value = val || '';
-      i.setAttribute('inputmode', 'numeric');
-      l.appendChild(i); row.appendChild(l);
-      return i;
+    /* Two number boxes rather than one "158-168" field: a phone opens the
+       numeric keypad for a numeric field, and that keypad has no hyphen, so
+       the range could not be typed at all. */
+    const mkPair = (idA, idB, label, from, to) => {
+      const wrap = el('div', 'fld rangefld');
+      wrap.appendChild(el('span', null, label));
+      const pair = el('span', 'rangepair');
+      const a = document.createElement('input'), b2 = document.createElement('input');
+      for (const [i, id, v] of [[a, idA, from], [b2, idB, to]]) {
+        i.id = id; i.type = 'number'; i.min = '1'; i.value = (v == null ? '' : v);
+        i.setAttribute('inputmode', 'numeric');
+      }
+      pair.appendChild(a); pair.appendChild(el('span', 'rangedash', '–')); pair.appendChild(b2);
+      wrap.appendChild(pair);
+      return wrap;
     };
-    mk('dkHost', t('dockHostSite'), '158-168', defaultHostSite());
-    mk('dkPartner', t('dockPartnerSite'), '1-50', '');
+
+    const hs = defaultHostSite();
+    const row = el('div', 'row wrap gap');
+    row.appendChild(mkPair('dkHostA', 'dkHostB', t('dockHostSite'), hs ? hs[0] : '', hs ? hs[1] : ''));
+    row.appendChild(mkPair('dkPartA', 'dkPartB', t('dockPartnerSite'), '', ''));
+    box.appendChild(row);
+
+    // Known regions, pickable, so the numbers need not be typed at all.
+    const picks = el('div', 'row wrap gap');
+    const hostSel = regionSelect(annotRegions(state.annot), t('dockHostRegions'), (f) => {
+      $('dkHostA').value = f.start; $('dkHostB').value = f.end;
+      try { zoomToRange(f.start, f.end); } catch (_) { }
+    });
+    if (hostSel) picks.appendChild(hostSel);
+    const pSel = regionSelect(annotRegions(pr.annot), t('dockPartnerRegions'), (f) => {
+      $('dkPartA').value = f.start; $('dkPartB').value = f.end;
+    });
+    if (pSel) picks.appendChild(pSel);
+    else if (pr.acc && !pr.annot) {
+      const b3 = el('button', 'ghost sm', t('dockLoadPartnerRegions'));
+      b3.onclick = async () => {
+        b3.disabled = true;
+        try { pr.annot = await fetchUniProtAnnotations(pr.acc); } catch (_) { pr.annot = { features: [] }; }
+        render();
+      };
+      picks.appendChild(b3);
+    }
+    if (state.sel && state.sel.length) {
+      const b4 = el('button', 'ghost sm', t('dockUseSelection'));
+      b4.onclick = () => {
+        const hs2 = defaultHostSite();
+        if (hs2) { $('dkHostA').value = hs2[0]; $('dkHostB').value = hs2[1]; }
+      };
+      picks.appendChild(b4);
+    }
+    if (picks.childElementCount) box.appendChild(picks);
+
     const go = el('button', null, t('dockGo'));
     go.id = 'dkGo';
     go.onclick = () => runDock();
-    row.appendChild(go);
-    box.appendChild(row);
+    box.appendChild(go);
     box.appendChild(el('p', 'muted small', t('dockSiteHelp', pr.label || '', pr.first + '–' + pr.last)));
     box.appendChild(el('div', null)).id = 'dkOut';
   }
@@ -321,13 +361,38 @@ const BINDING = (function () {
   // A sensible starting guess for the patch on this protein: whatever is
   // selected, else the region UniProt calls a binding region.
   function defaultHostSite() {
-    if (state.sel && state.sel.size) {
-      const ns = [...state.sel].map((k) => (state.res.map.get(k) || {}).resi).filter((x) => x != null);
-      if (ns.length) return Math.min.apply(null, ns) + '-' + Math.max.apply(null, ns);
+    const sel = state.sel || [];
+    if (sel.length) {
+      const ns = [...sel].map((k) => (state.res.map.get(k) || {}).resi).filter((x) => x != null);
+      if (ns.length) return [Math.min.apply(null, ns), Math.max.apply(null, ns)];
     }
-    const f = ((state.annot && state.annot.features) || []).find((x) =>
-      x.type === 'Region' && /bind|receptor|interact/i.test(x.desc || ''));
-    return f ? f.start + '-' + f.end : '';
+    const f = annotRegions(state.annot)[0];
+    return f ? [f.start, f.end] : null;
+  }
+
+  // Regions a UniProt record calls binding, interaction or receptor regions.
+  function annotRegions(annot) {
+    return ((annot && annot.features) || []).filter((x) =>
+      x.type === 'Binding site' ||
+      (x.type === 'Region' && /bind|receptor|interact/i.test(x.desc || '')));
+  }
+  function regionSelect(feats, label, onPick) {
+    if (!feats.length) return null;
+    const l = el('label', 'fld');
+    l.appendChild(el('span', null, label));
+    const sel = document.createElement('select');
+    const o0 = document.createElement('option');
+    o0.value = ''; o0.textContent = t('dockPickRegion');
+    sel.appendChild(o0);
+    feats.forEach((f, i) => {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = f.start + '–' + f.end + '  ' + (f.desc || f.type);
+      sel.appendChild(o);
+    });
+    sel.onchange = () => { const f = feats[parseInt(sel.value, 10)]; if (f) onPick(f); };
+    l.appendChild(sel);
+    return l;
   }
 
   function parseRange(v) {
@@ -341,7 +406,12 @@ const BINDING = (function () {
     const pr = state.partner;
     const out = $('dkOut'); if (!out) return;
     out.innerHTML = '';
-    const hr = parseRange($('dkHost').value), prr = parseRange($('dkPartner').value);
+    const pair = (a, b) => {
+      const x = parseInt($(a).value, 10), y = parseInt($(b).value, 10);
+      if (!isFinite(x) || !isFinite(y)) return null;
+      return [Math.min(x, y), Math.max(x, y)];
+    };
+    const hr = pair('dkHostA', 'dkHostB'), prr = pair('dkPartA', 'dkPartB');
     if (!hr || !prr) { out.appendChild(el('p', 'warn', t('dockNeedSites'))); return; }
     const chain = [...state.chains.keys()][0];
     const hostRes = state.res.order.filter((r) => r.isAA && r.chain === chain);
@@ -377,6 +447,7 @@ const BINDING = (function () {
     add(t('polarContacts'), m.polarPairs.size);
     add(t('ifaceClashes'), m.clashPairs.size);
     out.appendChild(tb);
+    contactToggle(out, m);
     if (m.saltPairs.size) {
       out.appendChild(el('p', 'small', t('saltBridges') + ': ' + [...m.saltPairs.values()].slice(0, 6).join(', ')));
     }
@@ -385,7 +456,7 @@ const BINDING = (function () {
     tb2.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('side') + '</th><th>' + t('buriedHere') + '</th></tr>';
     for (const x of m.share.slice(0, 10)) {
       const tr = el('tr');
-      tr.innerHTML = '<td>' + x.r.resn + x.r.resi + '</td><td>' + (x.side === 'A' ? t('thisProtein') : t('partnerLbl')) + '</td><td>' + fmt0(x.d) + ' Å²</td>';
+      tr.innerHTML = '<td>' + x.r.resn + x.r.resi + '</td><td>' + (x.side === 'A' ? m.chainsA : m.chainsB) + '</td><td>' + fmt0(x.d) + ' Å²</td>';
       tb2.appendChild(tr);
     }
     out.appendChild(tb2);
@@ -404,6 +475,18 @@ const BINDING = (function () {
 
 
   const fmt0 = (x) => Math.round(x).toLocaleString();
+  // Molecules are named, not lettered: "A" says nothing, "APOE" does.
+  const hostName = () => {
+    const cid = [...(state.chains ? state.chains.keys() : ['A'])][0];
+    return moleculeName(cid, false) || t('thisProtein');
+  };
+  const partnerName = () => {
+    const pr = state.partner; if (!pr) return t('partnerLbl');
+    const l = pr.label || '';
+    const dash = l.indexOf(' — ');
+    const short = dash > 0 ? l.slice(0, dash) : l;
+    return (short || pr.acc || t('partnerLbl')).slice(0, 22);
+  };
   const resLabel = (r) => r.resn + r.resi + ' ' + r.chain;
 
   function chainBoxes() {
@@ -429,6 +512,79 @@ const BINDING = (function () {
     const good = biggerIsBetter ? d > 0 : d < 0;
     return '<span class="pill ' + (good ? 'good' : 'bad') + '">' +
       (d > 0 ? '+' : '') + fmt0(d) + '</span>';
+  }
+
+
+  /* Showing the contacts on the structure, not only in a table. A salt bridge
+     between two residues is far easier to judge when you can see which way the
+     side chains point. Cylinders are drawn between the atom pairs that were
+     counted, so what is on screen is exactly what was measured. */
+  function clearContacts() {
+    const v = state.viewer; if (!v) return;
+    for (const sh of (state.contactShapes || [])) { try { v.removeShape(sh); } catch (_) { } }
+    state.contactShapes = [];
+    if (state.contactStyled && v) {
+      for (const sel of state.contactStyled) { try { v.setStyle(sel, { cartoon: {} }); } catch (_) { } }
+      state.contactStyled = null;
+    }
+  }
+
+  function drawContacts(m, opts) {
+    const v = state.viewer; if (!v || !m) return;
+    clearContacts();
+    opts = opts || {};
+    const shapes = [];
+    const pt = (xyz) => ({ x: xyz[0], y: xyz[1], z: xyz[2] });
+    const add = (c, color, radius, dashed) => {
+      try {
+        shapes.push(v.addCylinder({
+          start: pt(c.a.xyz), end: pt(c.b.xyz),
+          radius: radius, color: color, dashed: !!dashed, fromCap: 1, toCap: 1
+        }));
+      } catch (_) { }
+    };
+    const seen = new Set();
+    for (const c of m.salt.slice(0, 60)) {
+      const k = c.a.chain + c.a.resi + '|' + c.b.chain + c.b.resi;
+      if (seen.has('s' + k)) continue; seen.add('s' + k);
+      add(c, '#d35400', 0.16);
+    }
+    for (const c of m.polar.slice(0, 120)) {
+      const k = c.a.chain + c.a.resi + '|' + c.b.chain + c.b.resi;
+      if (seen.has('s' + k) || seen.has('p' + k)) continue; seen.add('p' + k);
+      add(c, '#1b8ab5', 0.1, true);
+    }
+    for (const c of m.clash.slice(0, 40)) add(c, '#c0392b', 0.2);
+    state.contactShapes = shapes;
+
+    // side chains of the residues that carry the interface, so the contacts
+    // are attached to something visible
+    if (opts.sticks !== false) {
+      const top = m.share.slice(0, 14);
+      const byChain = {};
+      for (const x of top) (byChain[x.r.chain] = byChain[x.r.chain] || []).push(x.r.resi);
+      const styled = [];
+      for (const cid of Object.keys(byChain)) {
+        const sel = { chain: cid, resi: byChain[cid] };
+        try { v.addStyle(sel, { stick: { radius: 0.16 } }); styled.push(sel); } catch (_) { }
+      }
+      state.contactStyled = styled;
+    }
+    v.render();
+  }
+
+  function contactToggle(box, m) {
+    const row = el('div', 'row gap');
+    const b = el('button', 'ghost sm', t('showContacts'));
+    let on = false;
+    b.onclick = () => {
+      on = !on;
+      if (on) drawContacts(m); else clearContacts();
+      if (state.viewer) state.viewer.render();
+      b.textContent = on ? t('hideContacts') : t('showContacts');
+    };
+    row.appendChild(b);
+    box.appendChild(row);
   }
 
   function render() {
@@ -580,6 +736,7 @@ const BINDING = (function () {
     add(t('apolarContacts'), m.apolar.length);
     add(t('ifaceClashes'), m.clashPairs.size + cmp(m.clashPairs.size, base ? base.clashPairs.size : 0, false));
     box.appendChild(tb);
+    contactToggle(box, m);
 
     if (base) {
       const lostS = [...base.saltPairs.keys()].filter((x) => !m.saltPairs.has(x));
@@ -623,7 +780,7 @@ const BINDING = (function () {
     tb2.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('side') + '</th><th>' + t('buriedHere') + '</th></tr>';
     for (const x of m.share.slice(0, 12)) {
       const tr = el('tr', 'click');
-      tr.innerHTML = '<td>' + resLabel(x.r) + '</td><td>' + x.side + '</td><td>' + fmt0(x.d) + ' Å²</td>';
+      tr.innerHTML = '<td>' + resLabel(x.r) + '</td><td>' + (x.side === 'A' ? m.chainsA : m.chainsB) + '</td><td>' + fmt0(x.d) + ' Å²</td>';
       tr.onclick = () => { clearSelection(); focusResidue(x.r.key); };
       tb2.appendChild(tr);
     }
@@ -635,6 +792,7 @@ const BINDING = (function () {
     measure: measure,
     findComplexes: findComplexes, classifyEntry: classifyEntry,
     resolveAccession: resolveAccession,
-    render: render, compute: compute, findWith: findWith, dock: dock, runDock: runDock
+    render: render, compute: compute, findWith: findWith, dock: dock, runDock: runDock,
+    drawContacts: drawContacts, clearContacts: clearContacts
   };
 })();
