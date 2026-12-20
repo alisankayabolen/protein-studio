@@ -255,9 +255,17 @@
       try {
         const hostCA = state.atoms.filter((a) => a.name === 'CA');
         const gridCA = new P.Grid(hostCA, 6.0);
-        const pose = placePartner(state.atoms, gridCA, host, pr, pres, { spins: 12 });
+        // leave from the peptide bond the linker is spliced into, not the side chain
+        const hj = junctionOf(hostContext(), host, state.fuWhere);
+        const pj = junctionOf(partnerContext(), pres, state.fuPartnerWhere);
+        const pose = placePartner(state.atoms, gridCA, host, pr, pres, {
+          spins: 12,
+          hostJunction: junctionAnchor(hj.a, hj.b, state.atoms.map((a) => a.xyz)),
+          partnerJunction: junctionAnchor(pj.a, pj.b, pr.atoms.map((a) => a.xyz))
+        });
         if (!pose) { banner(t('placeFailed'), true); busy(false); return; }
         pr.pose = pose; pr.resKey = pres.key; pr.hostKey = host.key;
+        pr.hostJ = hj; pr.partnerJ = pj;
         pr.gap = P.dist(pose.anchorHost, pose.anchorPartner);
         drawPartner();
         state.viewer.zoomTo(); state.viewer.render();
@@ -295,31 +303,82 @@
     };
   }
 
-  // R is the radius of what will hang off this point; gap, when known, is the
-  // measured distance the linker must cover.
-  function siteScore(r, ctx, R, geo, gap) {
-    const bur = burialIn(r, ctx);
-    const exposure = Math.min(1, (bur.rel == null ? 0 : bur.rel) / 0.35);
-    const chain = ctx.chains.get(r.chain) || [];
-    const near = chain.filter((x) => x.isAA && Math.abs(x.resi - r.resi) <= 3);
+  /* A fusion does not hang the partner off a side chain. It cuts the backbone
+     between two residues and splices the linker into that peptide bond, so
+     what gets scored is the junction, not one residue. `where` says which bond
+     the chosen residue names: 'after' is the bond between it and the next
+     residue, 'before' the bond behind it. */
+  function junctionOf(ctx, r, where) {
+    const chain = (ctx.chains.get(r.chain) || []).filter((x) => x.isAA);
+    const i = chain.indexOf(r);
+    if (i < 0) return { a: r, b: null, where: where || 'after' };
+    return (where === 'before')
+      ? { a: i > 0 ? chain[i - 1] : null, b: r, where: 'before' }
+      : { a: r, b: i < chain.length - 1 ? chain[i + 1] : null, where: 'after' };
+  }
+  function junctionLabel(j, many) {
+    const nm = (r) => r.resn + r.resi + (many ? ' ' + r.chain : '');
+    if (j.a && j.b) return nm(j.a) + '–' + nm(j.b);
+    return j.a ? nm(j.a) + '–' + t('cTerm') : t('nTerm') + '–' + nm(j.b);
+  }
+  // The four backbone atoms the linker is spliced between.
+  function junctionAtoms(j) {
+    const out = [];
+    if (j.a) for (const n of ['C', 'O']) { const at = j.a.list.find((x) => x.name === n); if (at) out.push(at); }
+    if (j.b) for (const n of ['N', 'CA']) { const at = j.b.list.find((x) => x.name === n); if (at) out.push(at); }
+    return out;
+  }
+  function junctionPair(j) { return [j.a, j.b].filter(Boolean); }
+
+  /* R is the radius of what will hang off this junction; gap, when known, is
+     the measured distance the linker must cover.
+
+     The backbone threshold here was measured rather than guessed. Over 403
+     junctions of adenylate kinase and HIV protease, water-probe accessibility
+     of C(i), O(i), N(i+1), CA(i+1) tracks residue exposure at r = +0.60 and
+     runs about 21 Å² at exposed junctions against 0 Å² at buried ones (90th
+     percentile 2.6 Å²), so 20 Å² is taken as fully open. A protein-sized probe
+     on those same four atoms says almost nothing — its median is 0 Å² even
+     where the residues are exposed — so the room term keeps using the whole
+     residues, where it was calibrated against relative SASA at r = +0.89. */
+  function junctionScore(j, ctx, R, geo, gap) {
+    const pair = junctionPair(j);
+    if (!pair.length) return null;
+    const rels = pair.map((r) => burialIn(r, ctx).rel).filter((x) => x != null);
+    const relMean = rels.length ? rels.reduce((a, b) => a + b, 0) / rels.length : 0;
+    const exposure = Math.min(1, relMean / 0.35);
+
+    const bbOpen = P.atomSASA(junctionAtoms(j), ctx.grid, 1.4).total;
+    const bbTerm = Math.min(1, bbOpen / 20);
+
+    const chain = (ctx.chains.get(pair[0].chain) || []).filter((x) => x.isAA);
+    const lo = Math.min.apply(null, pair.map((r) => r.resi));
+    const hi = Math.max.apply(null, pair.map((r) => r.resi));
+    const near = chain.filter((x) => x.resi >= lo - 3 && x.resi <= hi + 3);
     const loop = near.filter((x) => (ctx.ss.get(x.key) || 'C') === 'C').length / Math.max(1, near.length);
     let soft = loop;
-    if (ctx.isAF) soft = 0.5 * loop + 0.5 * Math.min(1, Math.max(0, (85 - r.bmean) / 35));
-    const aa = chain.filter((x) => x.isAA);
-    const fromEnd = aa.length ? Math.min(Math.abs(r.resi - aa[0].resi), Math.abs(aa[aa.length - 1].resi - r.resi)) : 0;
-    const terminal = fromEnd <= 5 ? 1 : fromEnd <= 15 ? 0.7 : 0.45;
+    const bmean = pair.reduce((a, r) => a + r.bmean, 0) / pair.length;
+    if (ctx.isAF) soft = 0.5 * loop + 0.5 * Math.min(1, Math.max(0, (85 - bmean) / 35));
+
+    const fromEnd = chain.length
+      ? Math.min(Math.abs(lo - chain[0].resi), Math.abs(chain[chain.length - 1].resi - hi)) : 0;
+    const terminal = (!j.a || !j.b) ? 1 : fromEnd <= 5 ? 1 : fromEnd <= 15 ? 0.7 : 0.45;
+
     const probe = Math.min(R, 12);
-    const open = P.atomSASA(r.list, ctx.grid, Math.max(5, probe)).total;
-    const room = Math.min(1, open / (probe >= 10 ? 120 : 80));
+    const atoms = pair.reduce((a, r) => a.concat(r.list), []);
+    const open = P.atomSASA(atoms, ctx.grid, Math.max(5, probe)).total;
+    const room = Math.min(1, open / (probe >= 10 ? 160 : 110));   // two residues, so ~2x the single-residue scale
+
     const needed = (gap != null) ? gap : (R + 5);
     const span = !geo ? 0 : Math.min(1, geo.reach / Math.max(1, needed));
-    const score = 100 * (0.25 * exposure + 0.15 * (bur.bb > 15 ? 1 : bur.bb / 15) + 0.18 * soft +
-      0.12 * terminal + 0.15 * room + 0.15 * span);
-    return { R: R, score: score, exposure: exposure, bbOpen: bur.bb, soft: soft, terminal: terminal,
-             room: room, span: span, rel: bur.rel, loop: loop, open: open, needed: needed,
-             reach: geo ? geo.reach : 0, fromEnd: fromEnd, placed: gap != null };
+
+    const score = 100 * (0.20 * exposure + 0.22 * bbTerm + 0.18 * soft +
+      0.12 * terminal + 0.13 * room + 0.15 * span);
+    return { R: R, score: score, exposure: exposure, bbOpen: bbOpen, bbTerm: bbTerm, soft: soft,
+             terminal: terminal, room: room, span: span, rel: relMean, loop: loop, open: open,
+             needed: needed, reach: geo ? geo.reach : 0, fromEnd: fromEnd, placed: gap != null, j: j };
   }
-  function fusionScore(r, R, geo, gap) { return siteScore(r, hostContext(), R, geo, gap); }
+  function fusionScore(j, R, geo, gap) { return junctionScore(j, hostContext(), R, geo, gap); }
 
   // Rank every residue of a molecule as a place to attach the other one. A
   // cheap neighbour count narrows the field first, because the full measure
@@ -333,24 +392,28 @@
     }
     coarse.sort((a, b) => (b.loop - a.loop) || (a.n - b.n));
     const geo = linkerGeometry(currentLinkerSeq());
-    const scored = coarse.slice(0, Math.min(70, coarse.length))
-      .map((c) => ({ r: c.r, f: siteScore(c.r, ctx, R, geo, null) }));
+    const scored = [];
+    for (const c of coarse.slice(0, Math.min(70, coarse.length))) {
+      const j = junctionOf(ctx, c.r, 'after');
+      const f = junctionScore(j, ctx, R, geo, null);
+      if (f) scored.push({ r: c.r, j: j, f: f });
+    }
     scored.sort((a, b) => b.f.score - a.f.score);
     return scored.slice(0, 10);
   }
 
   function suggestTable(top, ctx, onPick) {
     const tb = el('table', 'data');
-    tb.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('secStructure') + '</th><th>' +
-      t('sasaLbl') + '</th><th>' + t('preScore') + '</th></tr>';
+    tb.innerHTML = '<tr><th>' + t('junction') + '</th><th>' + t('secStructure') + '</th><th>' +
+      t('bbOpenShort') + '</th><th>' + t('preScore') + '</th></tr>';
     for (const x of top) {
       const tr = el('tr', 'click');
-      tr.innerHTML = '<td>' + x.r.resn + ' ' + x.r.resi + (ctx.chains.size > 1 ? ' ' + x.r.chain : '') + '</td>' +
+      tr.innerHTML = '<td>' + junctionLabel(x.j, ctx.chains.size > 1) + '</td>' +
         '<td>' + t({ H: 'helix', E: 'sheet', C: 'coil' }[ctx.ss.get(x.r.key) || 'C']) + '</td>' +
-        '<td>' + (x.f.rel == null ? '—' : Math.round(x.f.rel * 100) + '%') + '</td>' +
+        '<td>' + fmt(x.f.bbOpen, 0) + ' Å²</td>' +
         '<td><span class="pill ' + (x.f.score >= 65 ? 'good' : x.f.score >= 40 ? '' : 'bad') + '">' +
         Math.round(x.f.score) + '</span></td>';
-      tr.onclick = () => onPick(x.r);
+      tr.onclick = () => onPick(x.r, x.j);
       tb.appendChild(tr);
     }
     return tb;
@@ -369,12 +432,18 @@
         const hostKDa = state.res.order.filter((r) => r.isAA).length * 0.11;
         box.appendChild(el('h3', null, t('suggestHost')));
         box.appendChild(suggestTable(suggestSites(hostContext(), enzymeRadius(partnerKDa), state.hiddenChains),
-          hostContext(), (r) => { clearSelection(); focusResidue(r.key); selectTab('fuse'); }));
+          hostContext(), (r) => {
+            state.fuWhere = 'after'; if ($('fuWhere')) $('fuWhere').value = 'after';
+            clearSelection(); focusResidue(r.key); selectTab('fuse');
+          }));
         if (pr) {
           const pctx = partnerContext();
           box.appendChild(el('h3', null, t('suggestPartner', pr.label || '')));
           box.appendChild(suggestTable(suggestSites(pctx, enzymeRadius(hostKDa), null), pctx,
-            (r) => { $('fuRes').value = r.resi; renderSeq(); renderFusion(); }));
+            (r) => {
+              state.fuPartnerWhere = 'after'; if ($('fuPartnerWhere')) $('fuPartnerWhere').value = 'after';
+              $('fuRes').value = r.resi; renderSeq(); renderFusion();
+            }));
         }
         box.appendChild(el('p', 'note', t('suggestNote')));
       } catch (e) { box.appendChild(el('p', 'muted small', String(e.message))); }
@@ -408,14 +477,17 @@
     if (!host || !host.isAA) { box.appendChild(el('p', 'muted small', t('pickAttachPoint'))); return; }
     const geo = linkerGeometry(currentLinkerSeq());
     const R = enzymeRadius(kDa);
-    const f = fusionScore(host, R, geo, pr.gap);
+    const hj = junctionOf(hostContext(), host, state.fuWhere);
+    const f = fusionScore(hj, R, geo, pr.gap);
+    if (!f) { box.appendChild(el('p', 'muted small', t('pickAttachPoint'))); return; }
 
     const head = el('p', 'small');
     const cls = f.score >= 65 ? 'good' : f.score >= 40 ? '' : 'bad';
     head.innerHTML = '<span class="pill ' + cls + '">' + Math.round(f.score) + ' / 100</span> ' +
       '<span class="muted small">' + t(f.placed ? 'scorePlaced' : 'scorePre') + '</span><br>' +
-      t('atResidue', host.resn + host.resi + (state.chains.size > 1 ? ' ' + host.chain : ''));
+      t('atJunction', junctionLabel(hj, state.chains.size > 1));
     box.appendChild(head);
+    box.appendChild(el('p', 'note', t('junctionNote')));
 
     if (pr.gap != null) {
       const g = el('p', 'small');
@@ -433,7 +505,7 @@
     const add = (k, v) => { const tr = el('tr'); const kc = el('td'); kc.innerHTML = k; tr.appendChild(kc); const td = el('td'); td.innerHTML = v; tr.appendChild(td); tb.appendChild(tr); };
     const bar = (x) => '<span class="pill ' + (x >= 0.66 ? 'good' : x >= 0.4 ? '' : 'bad') + '">' + Math.round(x * 100) + '%</span>';
     add(term('burialstate', t('fExposure')), bar(f.exposure) + ' · ' + (f.rel == null ? '—' : Math.round(f.rel * 100) + '% ' + t('relative')));
-    add(t('fBackbone'), bar(f.bbOpen > 15 ? 1 : f.bbOpen / 15) + ' · ' + fmt(f.bbOpen, 0) + ' Å²');
+    add(t('fBackbone'), bar(f.bbTerm) + ' · ' + fmt(f.bbOpen, 0) + ' / 20 Å²');
     add(term('ss', t('fFlex')), bar(f.soft) + ' · ' + t('loopFraction') + ' ' + Math.round(f.loop * 100) + '%');
     add(t('fTerminal'), bar(f.terminal) + ' · ' + t('fromTerminus', f.fromEnd));
     add(term('probe', t('fRoom')), bar(f.room) + ' · ' + fmt(f.open, 0) + ' Å²');
@@ -700,6 +772,7 @@
     for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
     for (const d of document.querySelectorAll('.tabbody')) d.hidden = d.id !== 'tab-' + name;
     if (name === 'cut') echoLinker();
+    if (name === 'exp') prefillGene();
     frameForTab(name);
   }
 
@@ -807,6 +880,39 @@
   }
   function closeMenu() { $('menu').hidden = true; $('menuBtn').setAttribute('aria-expanded', 'false'); }
 
+  /* ------------------------------------------------------- expression tab */
+
+  // The gene symbol usually comes free with the structure: an AlphaFold model
+  // is fetched by UniProt accession and the annotation call already asked for
+  // the gene name. For a PDB entry there may be none, and the box stays empty
+  // for the user to type into.
+  function prefillGene() {
+    const box = $('exGene');
+    if (box.value.trim()) return;
+    const g = (state.annot && state.annot.gene) || null;
+    if (g) { box.value = g; if (!state.expr) loadExpression(); }
+  }
+
+  function loadExpression() {
+    const sym = $('exGene').value.trim();
+    const body = $('exBody');
+    if (!sym) { EXPR.render(body, null); return; }
+    body.innerHTML = '';
+    body.appendChild(el('p', 'muted small', t('loadingExpr', sym)));
+    busy(true);
+    EXPR.load(sym).then((d) => {
+      state.expr = d;
+      EXPR.render(body, d);
+      busy(false);
+    }).catch((e) => {
+      busy(false);
+      body.innerHTML = '';
+      body.appendChild(el('p', 'warn', t('accessError', e.message)));
+      netError(e);
+    });
+  }
+
+
   function bind() {
     $('searchForm').addEventListener('submit', (e) => { e.preventDefault(); closeMenu(); doSearch($('q').value); });
     $('menuBtn').onclick = (e) => {
@@ -822,6 +928,7 @@
         if (a === 'load' || a === 'examples') openLoad();
         else if (a === 'close') { closeMenu(); closeStructure(); }
         else if (a === 'about') { closeMenu(); $('aboutBody').innerHTML = aboutHTML(); $('aboutDlg').showModal(); }
+        else if (a === 'lessons') { closeMenu(); LESSON.open(); }
       };
     }
     $('loadClose').onclick = () => $('loadDlg').close();
@@ -883,6 +990,10 @@
     $('fuSuggestBtn').onclick = () => renderSuggestions();
     $('fuNterm').onclick = () => { if (state.partner) { $('fuRes').value = state.partner.first; } };
     $('fuCterm').onclick = () => { if (state.partner) { $('fuRes').value = state.partner.last; } };
+    $('exGo').onclick = () => loadExpression();
+    $('exGene').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadExpression(); });
+    $('fuWhere').onchange = (e) => { state.fuWhere = e.target.value; renderFusion(); };
+    $('fuPartnerWhere').onchange = (e) => { state.fuPartnerWhere = e.target.value; renderFusion(); };
     bindGrip();
     const vw = $('viewer');
     vw.addEventListener('pointerdown', () => { pickedThisClick = false; });
