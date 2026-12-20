@@ -95,6 +95,7 @@ const LESSON = (function () {
           run: async () => { await needStructure('adk'); clearSelection(); selectTab('res'); },
           text: { tr: 'Yapıda ya da alttaki dizide herhangi bir aminoasidin üzerine dokun. Seçtiğin yer yapıda da işaretlenir.',
                   en: 'Tap any residue, in the structure or in the sequence strip below. Your pick is marked in the structure too.' },
+          point: 'seqStrip',
           check: () => !!state.focus,
           hint: { tr: 'Dizi şeridindeki bir harfe dokunmak en kolayı.', en: 'Tapping a letter in the sequence strip is the easiest way.' }
         },
@@ -123,6 +124,7 @@ const LESSON = (function () {
           text: {
             tr: 'Gömülü bir kalıntıyı seçili bıraktım. Mutasyon sekmesinden triptofan (W) gibi büyük bir aminoasit seç ve uygula. Uygulama yan zinciri ideal iç koordinatlardan yeniden kurar ve dönebildiği açılar arasından çakışması en az olanı seçer.',
             en: 'I have left a buried residue selected. In the mutation tab pick something large, tryptophan (W) for instance, and apply it. The app rebuilds the side chain from ideal internal coordinates and picks the rotamer with the least clash.' },
+          point: 'mutBody',
           check: () => state.muts && state.muts.size > 0,
           hint: { tr: 'Listeden bir aminoasit seçip "Uygula"ya bas.', en: 'Choose an amino acid from the list and press Apply.' }
         },
@@ -177,6 +179,7 @@ const LESSON = (function () {
           text: {
             tr: 'Füzyon sekmesi. Önce bir bağlayıcı seç: kitaplıkta esnek GS türevleri, XTEN, rijit (EAAAK) tekrarları ve proteazla kesilebilen diziler var. Seçtiğinde altında uzunluk çıkar. Dikkat: iki sayı var. "Tipik uzanım" rastgele yumak istatistiğinden gelen beklenen uç-uca mesafe; "azami" ise tamamen gerilmiş hali, 3,5 Å çarpı aminoasit sayısı. Gerçek bir linker azami boyunda durmaz, o yüzden kararı tipik olana göre vermek gerekir.',
             en: 'The fusion tab. First choose a linker: the library has flexible GS variants, XTEN, rigid (EAAAK) repeats and protease-cleavable sequences. Its length appears below. Note there are two numbers. The typical reach is the expected end-to-end distance from random-coil statistics; the maximum is the fully stretched length, 3.5 Å per residue. A real linker does not sit at its maximum, so judge by the typical one.' },
+          point: 'lkPreset',
           check: () => { try { return !!(currentLinkerSeq() || '').trim(); } catch (_) { return false; } },
           hint: { tr: 'Açılır listeden hazır bir bağlayıcı seçmek yeter.', en: 'Picking one from the drop-down list is enough.' }
         },
@@ -197,6 +200,7 @@ const LESSON = (function () {
           text: {
             tr: 'Bir ortak getir. İnternet varsa arama kutusuna GFP, Cre ya da bir UniProt kodu yazabilirsin; yoksa "Çevrimdışı örnek" düğmesi 23 kDa\'luk hazır bir yapı yükler, ki GFP\'ye boyca yakındır. Sonra bir kavşak seçili haldeyken Yerleştir\'e bas.',
             en: 'Fetch a partner. With a connection you can type GFP, Cre or a UniProt accession into the search box; without one, the offline example button loads a bundled 23 kDa structure, close to GFP in size. Then, with a junction selected, press Place.' },
+          point: 'fuQuick',
           check: () => !!(state.partner),
           hint: { tr: '"Çevrimdışı örnek" düğmesi internet gerektirmez.', en: 'The offline example button needs no connection.' }
         },
@@ -257,6 +261,7 @@ const LESSON = (function () {
           text: {
             tr: 'HIV proteazı yeniden karşımızda, ama bu kez dimer olduğu için elverişli: iki zincir de yapının içinde, yani ölçülecek gerçek bir arayüz var. Taraf A ve Taraf B seçili haldeyken Hesapla\'ya bas. Önemli olan şu: mutasyon yapmadan önce bir kere ölçersen o hal temel alınır, sonraki ölçümler ona göre fark gösterir.',
             en: 'HIV protease again, and this time its being a dimer is the point: both chains are in the structure, so there is a real interface to measure. With sides A and B chosen, press Compute. One thing matters here: measuring once before any mutation sets that state as the baseline, and later measurements are shown against it.' },
+          point: 'bnGo',
           check: () => !!state.bindBase,
           hint: { tr: 'Hesapla düğmesine basman gerekiyor.', en: 'You need to press Compute.' }
         },
@@ -275,6 +280,7 @@ const LESSON = (function () {
           text: {
             tr: 'Listenin en başındaki Phe99\'u alanine çevirdim. Şimdi Bağlanma sekmesinde yeniden Hesapla\'ya bas ve sayıların yanındaki farklara bak.',
             en: 'I have changed Phe99, the top of the list, to alanine. Now press Compute again in the Binding tab and look at the differences beside the numbers.' },
+          point: 'bnGo',
           check: () => !!(state.muts && state.muts.size),
           hint: { tr: 'Mutasyon uygulanmadıysa Mutasyon sekmesinden Phe99\'u alanine çevir.', en: 'If the mutation did not apply, change Phe99 to alanine in the Mutation tab.' }
         },
@@ -287,8 +293,8 @@ const LESSON = (function () {
         {
           run: async () => { try { restoreAll(); } catch (_) { } selectTab('bind'); },
           text: {
-            tr: 'Son olarak senin sorduğun duruma gelelim. ApoE ile LDLR ya da APOER2 bağlanmasında bu ölçümü yapamayız, çünkü bu komplekslerin çözülmüş bir yapısı yok — üstteki arama kutusuna LDLR yazıp PDB\'de arattığında bunu kendin görürsün. Böyle bir durumda uygulama sayı uydurmaz; UniProt\'un işaretlediği reseptör bağlanma bölgesini gösterir. ApoE için bu bölge 158–168\'dir (UniProt numarası; makalelerdeki olgun protein numarasıyla 140–150). Oradaki bazik kalıntıları mutasyona sokup yükün ve açıklığın nasıl değiştiğine bakabilirsin — LDLR bağlanması büyük ölçüde bu bazik kümeyle reseptörün asidik LA tekrarları arasındaki elektrostatiğe dayandığı için yük değişimi burada gerçekten bilgi verir. ε2\'nin bilinen zayıf bağlanması da bu mantığın örneğidir: Arg\'ın Cys\'e dönmesi kümeden bir artı yük eksiltir.',
-            en: 'Finally, the case you asked about. We cannot run this measurement on ApoE with LDLR or APOER2, because no structure of those complexes exists — type LDLR into the search box above and let it search the PDB, and you will see that for yourself. In that situation the app invents no number; it shows the receptor-binding region UniProt annotates. For ApoE that is 158–168 in UniProt numbering, which is 140–150 in the mature numbering papers use. You can mutate the basic residues there and watch how charge and exposure change — and since LDLR binding rests largely on electrostatics between that basic cluster and the acidic LA repeats of the receptor, a change in charge really does tell you something. The known weak binding of ε2 is this logic in action: an arginine becoming a cysteine takes one positive charge out of the cluster.' }
+            tr: 'Son olarak senin sorduğun duruma gelelim. ApoE ile LDLR ya da APOER2 bağlanmasında bu ölçümü yapamayız, çünkü bu komplekslerin çözülmüş bir yapısı yok — üstteki arama kutusuna LDLR yazıp PDB\'de arattığında bunu kendin görürsün. Böyle bir durumda uygulama sayı uydurmaz; UniProt\'un işaretlediği reseptör bağlanma bölgesini gösterir. ApoE için bu bölge 158–168\'dir (UniProt numarası; makalelerdeki olgun protein numarasıyla 140–150). Oradaki bazik kalıntıları mutasyona sokup yükün ve açıklığın nasıl değiştiğine bakabilirsin — LDLR bağlanması büyük ölçüde bu bazik kümeyle reseptörün asidik LA tekrarları arasındaki elektrostatiğe dayandığı için yük değişimi burada gerçekten bilgi verir. ε2\'nin bilinen zayıf bağlanması da bu mantığın örneğidir: Arg\'ın Cys\'e dönmesi kümeden bir artı yük eksiltir. Bunun bir adım ötesi de var: Füzyon sekmesinden LDLR\'yi getirip bu sekmedeki Kaba yerleştirme ile iki bölgeyi karşı karşıya getirebilirsin. Çıkan düzen bir tahmindir, docking değil, ama üzerindeki ölçüler kesindir; mutasyonun hangi temasları bozacağına dair bir hipotez verir.',
+            en: 'Finally, the case you asked about. We cannot run this measurement on ApoE with LDLR or APOER2, because no structure of those complexes exists — type LDLR into the search box above and let it search the PDB, and you will see that for yourself. In that situation the app invents no number; it shows the receptor-binding region UniProt annotates. For ApoE that is 158–168 in UniProt numbering, which is 140–150 in the mature numbering papers use. You can mutate the basic residues there and watch how charge and exposure change — and since LDLR binding rests largely on electrostatics between that basic cluster and the acidic LA repeats of the receptor, a change in charge really does tell you something. The known weak binding of ε2 is this logic in action: an arginine becoming a cysteine takes one positive charge out of the cluster. There is a step beyond that too: fetch LDLR in the Fusion tab and use Rough placing here to bring the two patches together. The arrangement is a guess rather than docking, but the measurements on it are exact, and they give you a hypothesis about which contacts a mutation would break.' }
         }
       ]
     }
@@ -296,13 +302,70 @@ const LESSON = (function () {
 
   /* ------------------------------------------------------------------ UI */
 
-  let cur = null, idx = 0, busyStep = false;
+  let cur = null, idx = 0, busyStep = false, folded = false;
+
+  // The bar floats over the panel, so the panel has to be told how much room
+  // it takes; otherwise the step's own button sits underneath it and cannot be
+  // pressed. Folding the bar to one line is the other half of the answer.
+  /* A step that asks the reader to press something scrolls that control into
+     view and rings it, so the instruction and the control are never in two
+     different places. */
+  function point(id) {
+    for (const e of document.querySelectorAll('.lessonpoint')) e.classList.remove('lessonpoint');
+    if (!id) return;
+    let e = $(id); if (!e) return;
+    // Pointing at a whole panel is no use on a small screen: it cannot fit in
+    // the visible strip, so aim at the first control inside it instead.
+    const sc0 = e.closest('.tabbody');
+    if (sc0) {
+      const room = sc0.getBoundingClientRect().height - 18;
+      if (e.getBoundingClientRect().height > room) {
+        const inner = e.querySelector('button, select, input');
+        if (inner) e = inner;
+      }
+    }
+    e.classList.add('lessonpoint');
+    // scrollIntoView centres in the viewport, which is not the same as being
+    // visible inside the panel's own scroll box; scroll that box by hand.
+    const sc = e.closest('.tabbody') || e.parentElement;
+    if (!sc) return;
+    const bring = () => {
+      const scb = sc.getBoundingClientRect();
+      const topLimit = scb.top + 8, bottomLimit = scb.bottom - 10;
+      const r = e.getBoundingClientRect();
+      let dy = 0;
+      // A control taller than the visible strip is aligned by its top;
+      // chasing its bottom would push its top out of sight.
+      if (r.height > bottomLimit - topLimit) dy = r.top - topLimit;
+      else if (r.bottom > bottomLimit) dy = r.bottom - bottomLimit;
+      else if (r.top < topLimit) dy = r.top - topLimit;
+      if (dy) sc.scrollTop += dy;
+      const q = e.getBoundingClientRect();
+      return q.top >= scb.top - 1 && q.top < scb.bottom;
+    };
+    if (!bring() && !folded) {
+      // Not enough room to bring it into view on this screen: fold the text
+      // away, which frees the bar's height, and try once more. The reader can
+      // open it again with the chevron.
+      folded = true;
+      const b2 = bar();
+      if (b2) {
+        b2.classList.add('collapsed');
+        const f = b2.querySelector('.lessonfold');
+        if (f) f.textContent = '▴';
+      }
+      bring();
+    }
+  }
 
   function bar() { return $('lessonBar'); }
 
   function close() {
     cur = null; idx = 0;
-    const b = bar(); if (b) { b.hidden = true; b.innerHTML = ''; }
+    const b = bar(); if (b) { b.hidden = true; b.innerHTML = ''; b.classList.remove('collapsed'); }
+    document.body.classList.remove('lesson-on');
+    if (state.viewer) setTimeout(() => { try { state.viewer.resize(); } catch (_) { } }, 220);
+    point(null);
   }
 
   function list() {
@@ -319,6 +382,8 @@ const LESSON = (function () {
   function start(id) {
     cur = LESSONS.find((x) => x.id === id) || LESSONS[0];
     idx = 0;
+    document.body.classList.add('lesson-on');
+    if (state.viewer) setTimeout(() => { try { state.viewer.resize(); } catch (_) { } }, 220);
     draw();
   }
 
@@ -336,10 +401,19 @@ const LESSON = (function () {
     const step = cur.steps[idx];
     b.hidden = false;
     b.innerHTML = '';
+    b.classList.toggle('collapsed', folded);
     busyStep = true;
     const head = el('div', 'lessonhead');
     head.innerHTML = '<b>' + S(cur.title) + '</b> <span class="muted small">' +
       (idx + 1) + ' / ' + cur.steps.length + '</span>';
+    const fold = el('button', 'ghost sm lessonfold', folded ? '▴' : '▾');
+    fold.title = S({ tr: 'Metni küçült / aç', en: 'Fold the text away / open it' });
+    fold.onclick = () => {
+      folded = !folded;
+      b.classList.toggle('collapsed', folded);
+      fold.textContent = folded ? '▴' : '▾';
+    };
+    head.appendChild(fold);
     const x = el('button', 'ghost sm', '✕');
     x.onclick = close; x.title = S({ tr: 'Dersi kapat', en: 'Close the lesson' });
     head.appendChild(x);
@@ -358,6 +432,10 @@ const LESSON = (function () {
 
     if (step.run) { try { await step.run(); } catch (e) { body.appendChild(el('span', 'muted small', ' (' + e.message + ')')); } }
     busyStep = false;
+    // The hint line appears a moment later and makes the bar taller, which
+    // moves everything; point again once that has settled.
+    setTimeout(() => point(step.point), 120);
+    setTimeout(() => point(step.point), 800);
 
     // A step that asks something of the reader keeps Next shut until it is done.
     if (step.check) {
@@ -369,7 +447,7 @@ const LESSON = (function () {
           const h = el('span', 'lessonhint muted small', S(step.hint || { tr: 'Bu adımı tamamla.', en: 'Complete this step.' }));
           row.appendChild(h);
         }
-        if (ok) { const h = row.querySelector('.lessonhint'); if (h) h.remove(); }
+        if (ok) { const h = row.querySelector('.lessonhint'); if (h) { h.remove(); point(null); } }
         if (cur && cur.steps[idx] === step) setTimeout(tick, 400);
       };
       tick();

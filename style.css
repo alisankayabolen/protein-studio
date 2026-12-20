@@ -270,11 +270,24 @@ button.hetline:hover{background:var(--soft)}
 .barfill { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .barval { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-/* lesson bar — sits above everything while a lesson is running */
-#lessonBar{position:fixed; left:0; right:0; bottom:0; z-index:40; background:var(--bg);
-  border-top:1px solid var(--line); padding:10px 14px 12px; box-shadow:0 -6px 18px rgba(0,0,0,.10);
-  max-height:46vh; overflow:auto}
+/* lesson bar — it lives over the top of the 3D view, never below the panel.
+   Put below, it competed with the panel for height, and on a short phone the
+   panel came out about fifty pixels tall, so the very control a step told the
+   reader to press could not be reached. Over the viewer it costs only part of
+   the picture, which is the thing a reader needs least while reading a step,
+   and the panel keeps its full height. Folded, it is a single line. */
+#lessonBar{position:absolute; left:0; right:0; top:0; z-index:12;
+  background:var(--bg); border-bottom:1px solid var(--line);
+  padding:8px 14px 10px; box-shadow:0 6px 18px rgba(0,0,0,.12);
+  max-height:72%; overflow:auto}
+#lessonBar.collapsed{max-height:none; overflow:visible; padding-bottom:8px}
+#lessonBar.collapsed .lessontext{display:none}
+#lessonBar.collapsed .lessonnav{margin-top:0}
+.lessonfold{flex:0 0 auto}
 #lessonBar[hidden]{display:none !important}
+/* While a lesson runs the view gets a little taller, since the bar sits over
+   its top and the structure needs what is left. */
+body.lesson-on #viewerWrap{min-height:300px}
 .lessonhead{display:flex; align-items:center; gap:8px; margin-bottom:4px}
 .lessonhead b{flex:1 1 auto; min-width:0}
 .lessontext{margin:4px 0 8px; font-size:14px; line-height:1.5}
@@ -283,3 +296,8 @@ button.hetline:hover{background:var(--soft)}
 .lessonpick{display:block; width:100%; text-align:left; margin:6px 0; white-space:normal; line-height:1.4}
 #lessonDlg{max-width:min(560px,92vw); border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--fg)}
 #lessonDlg::backdrop{background:rgba(0,0,0,.4)}
+/* the control a lesson step is pointing at */
+.lessonpoint{outline:2px solid var(--accent); outline-offset:3px; border-radius:6px;
+  animation:lessonpulse 1.4s ease-in-out infinite}
+@keyframes lessonpulse{0%,100%{outline-color:var(--accent)}50%{outline-color:transparent}}
+@media (prefers-reduced-motion:reduce){.lessonpoint{animation:none}}
