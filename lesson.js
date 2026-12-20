@@ -245,6 +245,52 @@ const LESSON = (function () {
             en: 'The practical upshot: put a cleavable linker between two folded domains, somewhere open and flexible — the places where the junction score in the fusion lesson comes out high. Writing the right sequence into a buried or covered stretch achieves nothing. One more caution: an AlphaFold model has no membrane, so in a membrane protein such as CD63 the transmembrane helices read as solvent-exposed here. The app pulls the transmembrane annotation from UniProt and warns you separately.' }
         }
       ]
+    },
+    {
+      id: 'binding',
+      title: { tr: 'Mutasyon bağlanmayı nasıl etkiler', en: 'How a mutation affects binding' },
+      blurb: { tr: 'Bilinen bir kompleksi ölç, mutasyon yap, farkı oku. Ve yapısı olmayan durumda ne yapılır.',
+               en: 'Measure a known complex, mutate, read the difference. And what to do when there is no structure.' },
+      steps: [
+        {
+          run: async () => { await needStructure('1hvr'); clearSelection(); selectTab('bind'); },
+          text: {
+            tr: 'HIV proteazı yeniden karşımızda, ama bu kez dimer olduğu için elverişli: iki zincir de yapının içinde, yani ölçülecek gerçek bir arayüz var. Taraf A ve Taraf B seçili haldeyken Hesapla\'ya bas. Önemli olan şu: mutasyon yapmadan önce bir kere ölçersen o hal temel alınır, sonraki ölçümler ona göre fark gösterir.',
+            en: 'HIV protease again, and this time its being a dimer is the point: both chains are in the structure, so there is a real interface to measure. With sides A and B chosen, press Compute. One thing matters here: measuring once before any mutation sets that state as the baseline, and later measurements are shown against it.' },
+          check: () => !!state.bindBase,
+          hint: { tr: 'Hesapla düğmesine basman gerekiyor.', en: 'You need to press Compute.' }
+        },
+        {
+          run: async () => { selectTab('bind'); },
+          text: {
+            tr: 'Baştaki sayı gömülen yüzey alanı: iki zincirin bir araya gelerek sudan sakladığı toplam yüzey, burada yaklaşık 4 000 Å². Ölçekte yeri şu: geçici etkileşimler kabaca 1 200–2 000 Å², kalıcı dimerler bunun üstü. Altındaki tablo arayüzü asıl kimin tuttuğunu sıralar; listenin başında Phe99, Leu97, Leu5 ve Ile50 çıkar. Bu rastgele değil: ilk ikisi ile Leu5, iki zincirin uçlarının birbirine ördüğü dört telli beta yaprağıdır, Ile50 ise kapakçığın ucu. Yani hesap, literatürdeki dimerleşme arayüzünü kendiliğinden buluyor.',
+            en: 'The first number is buried surface area: the total surface the two chains hide from water by sitting together, about 4,000 Å² here. For scale, transient interactions run roughly 1,200–2,000 Å² and permanent dimers above that. The table below ranks who actually holds the interface, and Phe99, Leu97, Leu5 and Ile50 come out on top. That is not arbitrary: the first two with Leu5 form the four-stranded sheet the two chain ends weave together, and Ile50 is the flap tip. The calculation finds the known dimerisation interface on its own.' }
+        },
+        {
+          run: async () => {
+            selectTab('bind');
+            const r = residueAt(99, 'A');
+            if (r && (!state.muts || !state.muts.size)) { clearSelection(); focusResidue(r.key); try { doMutate(r, 'ALA'); } catch (_) { } }
+          },
+          text: {
+            tr: 'Listenin en başındaki Phe99\'u alanine çevirdim. Şimdi Bağlanma sekmesinde yeniden Hesapla\'ya bas ve sayıların yanındaki farklara bak.',
+            en: 'I have changed Phe99, the top of the list, to alanine. Now press Compute again in the Binding tab and look at the differences beside the numbers.' },
+          check: () => !!(state.muts && state.muts.size),
+          hint: { tr: 'Mutasyon uygulanmadıysa Mutasyon sekmesinden Phe99\'u alanine çevir.', en: 'If the mutation did not apply, change Phe99 to alanine in the Mutation tab.' }
+        },
+        {
+          run: async () => { selectTab('bind'); try { if ($('bnGo')) $('bnGo').click(); } catch (_) { } },
+          text: {
+            tr: 'Gömülen alan yaklaşık 160 Å² düşüyor ve arayüzden üç kalıntı çıkıyor; tuz köprüsü ve temas listesi değişmiyor. Uygulama bunu kendisi yorumluyor: bu kalıntı belirli bir bağ kurmuyordu, arayüzde yüzey kaplıyordu. Doğru okuma da budur — fenilalaninin halkası hidrofobik gömülmeyle katkı veriyordu, bir tuz köprüsüyle değil. Söylemediği şey ise şu: bunun kaç kcal/mol ettiğini vermiyor, ve yapıyı katı sayıyor; gerçekte çevre bir miktar kapanıp açığı kısmen kapatır.',
+            en: 'The buried area falls by about 160 Å² and three residues drop out of the interface, while the salt bridge and contact lists stay put. The app reads this out itself: the residue was covering surface rather than making a particular bond. That is the right reading — the phenylalanine ring contributed through hydrophobic burial, not through a salt bridge. What it does not give you is how many kcal/mol that is, and it treats the structure as rigid, where in reality the surroundings close in and make up part of the loss.' }
+        },
+        {
+          run: async () => { try { restoreAll(); } catch (_) { } selectTab('bind'); },
+          text: {
+            tr: 'Son olarak senin sorduğun duruma gelelim. ApoE ile LDLR ya da APOER2 bağlanmasında bu ölçümü yapamayız, çünkü bu komplekslerin çözülmüş bir yapısı yok — üstteki arama kutusuna LDLR yazıp PDB\'de arattığında bunu kendin görürsün. Böyle bir durumda uygulama sayı uydurmaz; UniProt\'un işaretlediği reseptör bağlanma bölgesini gösterir. ApoE için bu bölge 158–168\'dir (UniProt numarası; makalelerdeki olgun protein numarasıyla 140–150). Oradaki bazik kalıntıları mutasyona sokup yükün ve açıklığın nasıl değiştiğine bakabilirsin — LDLR bağlanması büyük ölçüde bu bazik kümeyle reseptörün asidik LA tekrarları arasındaki elektrostatiğe dayandığı için yük değişimi burada gerçekten bilgi verir. ε2\'nin bilinen zayıf bağlanması da bu mantığın örneğidir: Arg\'ın Cys\'e dönmesi kümeden bir artı yük eksiltir.',
+            en: 'Finally, the case you asked about. We cannot run this measurement on ApoE with LDLR or APOER2, because no structure of those complexes exists — type LDLR into the search box above and let it search the PDB, and you will see that for yourself. In that situation the app invents no number; it shows the receptor-binding region UniProt annotates. For ApoE that is 158–168 in UniProt numbering, which is 140–150 in the mature numbering papers use. You can mutate the basic residues there and watch how charge and exposure change — and since LDLR binding rests largely on electrostatics between that basic cluster and the acidic LA repeats of the receptor, a change in charge really does tell you something. The known weak binding of ε2 is this logic in action: an arginine becoming a cysteine takes one positive charge out of the cluster.' }
+        }
+      ]
     }
   ];
 
