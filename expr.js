@@ -34,6 +34,31 @@ const EXPR = (function () {
     return g ? g.id : null;
   }
 
+
+  /* The per-gene JSON gives only the tissues a gene is *enriched* in, which is
+     empty for anything expressed evenly. The full table lives behind a
+     different endpoint that takes one column per tissue, so the app asks for
+     the whole list it knows of. Names it gets wrong are dropped silently by
+     the server rather than erroring, so a renamed or retired tissue costs that
+     one row and nothing else. Verified against the live API: the code
+     t_RNA_heart_muscle comes back as "Tissue RNA - heart muscle [nTPM]". */
+  const TISSUE_COLS = 't_RNA_adipose_tissue,t_RNA_adrenal_gland,t_RNA_amygdala,t_RNA_appendix,t_RNA_basal_ganglia,t_RNA_bone_marrow,t_RNA_breast,t_RNA_cerebellum,t_RNA_cerebral_cortex,t_RNA_cervix,t_RNA_choroid_plexus,t_RNA_colon,t_RNA_duodenum,t_RNA_endometrium,t_RNA_epididymis,t_RNA_esophagus,t_RNA_fallopian_tube,t_RNA_gallbladder,t_RNA_heart_muscle,t_RNA_hippocampal_formation,t_RNA_hypothalamus,t_RNA_kidney,t_RNA_liver,t_RNA_lung,t_RNA_lymph_node,t_RNA_midbrain,t_RNA_ovary,t_RNA_pancreas,t_RNA_parathyroid_gland,t_RNA_pituitary_gland,t_RNA_placenta,t_RNA_prostate,t_RNA_rectum,t_RNA_retina,t_RNA_salivary_gland,t_RNA_seminal_vesicle,t_RNA_skeletal_muscle,t_RNA_skin,t_RNA_small_intestine,t_RNA_smooth_muscle,t_RNA_spinal_cord,t_RNA_spleen,t_RNA_stomach,t_RNA_testis,t_RNA_thalamus,t_RNA_thymus,t_RNA_thyroid_gland,t_RNA_tongue,t_RNA_tonsil,t_RNA_urinary_bladder,t_RNA_vagina,t_RNA_white_matter,t_RNA_hypophysis,t_RNA_pons_and_medulla';
+
+  async function fetchTissueTable(sym, ensg) {
+    const url = 'https://www.proteinatlas.org/api/search_download.php?search=' +
+      encodeURIComponent(sym) + '&format=json&compress=no&columns=g,eg,' + TISSUE_COLS;
+    const rows = await NET.json(url);
+    if (!Array.isArray(rows) || !rows.length) return null;
+    let rec = rows.find((r) => ensg && r.Ensembl === ensg) ||
+              rows.find((r) => String(r.Gene || '').toUpperCase() === sym.toUpperCase()) || rows[0];
+    const out = {};
+    for (const k of Object.keys(rec)) {
+      const m = /^Tissue RNA - (.+) \[nTPM\]$/.exec(k);
+      if (m && rec[k] !== '' && rec[k] != null) out[m[1]] = rec[k];
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
   async function mouseOrtholog(sym) {
     const r = await NET.json(ENS + '/homology/symbol/human/' + encodeURIComponent(sym) +
       '?content-type=application/json;target_species=mouse;type=orthologues;format=condensed');
@@ -58,6 +83,8 @@ const EXPR = (function () {
       try { out.hpa = await NET.json(HPA_URL(out.ensg)); }
       catch (e) { out.errors.hpa = e.message; }
     }
+    try { out.tissues = await fetchTissueTable(sym, out.ensg); }
+    catch (e) { out.errors.tissues = e.message; }
     try { out.mouse = await mouseOrtholog(sym); }
     catch (e) { out.errors.mouse = e.message; }
     return out;
@@ -74,11 +101,12 @@ const EXPR = (function () {
     const rows = Object.keys(dict).map((k) => ({ k: k, v: num(dict[k]) }))
       .filter((r) => r.v != null).sort((a, b) => b.v - a.v);
     if (!rows.length) return null;
-    const top = rows.slice(0, max || 12);
-    const hi = top[0].v || 1;
+    const cap = max || 12;
+    const hi = rows[0].v || 1;
     const box = el('div', 'bars');
-    for (const r of top) {
-      const line = el('div', 'barrow');
+    const draw1 = (r, hidden) => {
+      const line = el('div', 'barrow' + (hidden ? ' extra' : ''));
+      if (hidden) line.hidden = true;
       const lab = el('span', 'barlab', r.k);
       const track = el('span', 'bartrack');
       const fill = el('span', 'barfill');
@@ -89,8 +117,20 @@ const EXPR = (function () {
         : (r.v >= 100 ? Math.round(r.v) : r.v.toFixed(1)) + (unit ? ' ' + unit : ''));
       line.appendChild(lab); line.appendChild(track); line.appendChild(val);
       box.appendChild(line);
+    };
+    rows.forEach((r, i) => draw1(r, i >= cap));
+    if (rows.length > cap) {
+      // The rest is there, just folded: a long list buries the top of it, and
+      // the top is what the reader came for.
+      let open = false;
+      const more = el('button', 'ghost sm', t('showMore', rows.length - cap));
+      more.onclick = () => {
+        open = !open;
+        for (const e of box.querySelectorAll('.barrow.extra')) e.hidden = !open;
+        more.textContent = open ? t('showLess') : t('showMore', rows.length - cap);
+      };
+      box.appendChild(more);
     }
-    if (rows.length > top.length) box.appendChild(el('p', 'muted small', t('andMore', rows.length - top.length)));
     return box;
   }
 
@@ -186,8 +226,16 @@ const EXPR = (function () {
       section(box, t('exRnaTissue'), t('exRnaTissueHelp'));
       const v1 = verdict(hpa['RNA tissue specificity'], hpa['RNA tissue distribution']);
       if (v1) box.appendChild(v1);
-      const b1 = bars(hpa['RNA tissue specific nTPM'], 'nTPM');
-      if (b1) box.appendChild(b1); else box.appendChild(el('p', 'muted small', t('exNoEnriched')));
+      const full = bars(d.tissues, 'nTPM', 12);
+      if (full) {
+        box.appendChild(full);
+        box.appendChild(el('p', 'muted small', t('exTissueCount', Object.keys(d.tissues).length)));
+      } else {
+        const b1 = bars(hpa['RNA tissue specific nTPM'], 'nTPM');
+        if (b1) box.appendChild(b1);
+        else box.appendChild(el('p', 'muted small', t('exNoEnriched')));
+        if (d.errors.tissues) box.appendChild(el('p', 'muted small', 'HPA: ' + d.errors.tissues));
+      }
 
       /* ---- RNA, cell types */
       const b2 = bars(hpa['RNA single cell type specific nCPM'], 'nCPM');
