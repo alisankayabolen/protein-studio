@@ -223,6 +223,18 @@
 
   // Draw the placed partner and the linker path. Called again after any edit
   // that rebuilds the host model.
+  /* Anything drawn for the previous structure has to go when a new one comes
+     in. The partner model was being removed but the linker curve was not, so
+     it hung in space over the new protein until Remove was pressed. */
+  function clearPartnerDrawing() {
+    const v = state.viewer; if (!v) return;
+    if (state.partnerModel) { try { v.removeModel(state.partnerModel); } catch (_) { } }
+    state.partnerModel = null;
+    if (v.removeAllShapes) { try { v.removeAllShapes(); } catch (_) { } }
+    state.contactShapes = [];
+    try { v.render(); } catch (_) { }
+  }
+
   function drawPartner() {
     const pr = state.partner;
     if (!pr || !pr.pose || !state.viewer) return;
@@ -235,12 +247,23 @@
     for (const c of out.chains) v.setStyle({ model: state.partnerModel, chain: c }, { cartoon: { color: '#8d6e63' } });
     const geo = linkerGeometry(currentLinkerSeq());
     const target = geo ? geo.reach : P.dist(pr.pose.anchorHost, pr.pose.anchorPartner);
-    const pts = linkerPath(pr.pose.anchorHost, pr.pose.anchorPartner, pr.pose.normal, target);
+    // drawn as the kind of chain it is: a rigid one as the helix it forms, a
+    // flexible one meandering, because at a glance they should not look alike
+    const pts = linkerPath(pr.pose.anchorHost, pr.pose.anchorPartner, pr.pose.normal,
+                           target, 48, geo ? geo.kind : 'flex');
     try {
-      if (v.addCurve) v.addCurve({ points: pts, radius: 0.5, color: '#00b894', fromCap: 2, toCap: 2 });
+      // a flexible chain is drawn thinner than a rigid helix, so the two read
+      // differently even before you look at the shape
+      const geoKind = geo ? geo.kind : 'flex';
+      const rad = geoKind === 'rigid' ? 0.55 : 0.35;
+      if (v.addCurve) v.addCurve({ points: pts, radius: rad, color: '#00b894', fromCap: 2, toCap: 2 });
       else for (let i = 1; i < pts.length; i++)
-        v.addCylinder({ start: pts[i - 1], end: pts[i], radius: 0.45, color: '#00b894' });
+        v.addCylinder({ start: pts[i - 1], end: pts[i], radius: rad, color: '#00b894' });
     } catch (_) { }
+    // Frame the whole assembly. The camera was left wherever the chosen
+    // residue had put it, which on a close zoom meant the partner and the
+    // linker that were just placed were off screen.
+    try { v.zoomTo(); } catch (_) { }
     v.render();
   }
 
@@ -804,6 +827,7 @@
   /* ----------------------------------------------------------------- tabs */
   function currentTab() { const b = document.querySelector('#tabs button.on'); return b ? b.dataset.tab : 'info'; }
   function selectTab(name) {
+    state.tab = name;
     for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
     for (const d of document.querySelectorAll('.tabbody')) d.hidden = d.id !== 'tab-' + name;
     if (name === 'cut') echoLinker();
