@@ -142,6 +142,7 @@
 
   /* ----------------------------------------------------------- fusion fit */
   const QUICK_PARTNERS = [
+    { local: 'adk', key: 'qLocal' },
     { q: 'P42212', key: 'qGFP' }, { q: 'P06956', key: 'qCre' },
     { q: 'Q99ZW2', key: 'qCas9' }, { q: 'P01308', key: 'qInsulin' }
   ];
@@ -173,23 +174,37 @@
     return { text: await NET.text(url), label: label, acc: acc.toUpperCase() };
   }
 
+  function setPartnerFromText(text, label, acc) {
+    const atoms = P.parseStructure(text);
+    if (!atoms.length) throw new Error(t('noAtoms'));
+    const res = P.buildResidues(atoms);
+    const chains = P.chainsOf(res);
+    const aa = res.order.filter((r) => r.isAA);
+    state.partner = {
+      atoms: atoms, res: res, chains: chains, label: label, acc: acc,
+      first: aa.length ? aa[0].resi : 1, last: aa.length ? aa[aa.length - 1].resi : 1,
+      n: aa.length, pose: null, resKey: null
+    };
+    $('fuRes').value = state.partner.first;
+    renderSeq(); renderFusion();
+  }
+
+  async function loadLocalPartner(name) {
+    busy(true);
+    try {
+      const txt = (window.DEMO_FILES && window.DEMO_FILES[name]) || await NET.text('demo/' + name + '.pdb');
+      setPartnerFromText(txt, t(name === 'adk' ? 'demoAdk' : 'demo1hvr'), null);
+      banner('');
+    } catch (e) { banner(t('demoFailed', e.message), true); }
+    busy(false);
+  }
+
   async function loadPartner(q) {
     busy(true); banner(t('fetchingPartner', q));
     try {
       const got = await fetchStructureText(q);
-      const atoms = P.parseStructure(got.text);
-      if (!atoms.length) throw new Error(t('noAtoms'));
-      const res = P.buildResidues(atoms);
-      const chains = P.chainsOf(res);
-      const aa = res.order.filter((r) => r.isAA);
-      state.partner = {
-        atoms: atoms, res: res, chains: chains, label: got.label, acc: got.acc,
-        first: aa.length ? aa[0].resi : 1, last: aa.length ? aa[aa.length - 1].resi : 1,
-        n: aa.length, pose: null, resKey: null
-      };
-      $('fuRes').value = state.partner.first;      // the N-terminus is the usual place
+      setPartnerFromText(got.text, got.label, got.acc);
       banner('');
-      renderFusion();
     } catch (e) {
       if (/HTTP 404/.test(e.message || '')) banner(t('noAfModel', q), true); else netError(e);
     }
@@ -203,7 +218,7 @@
       state.viewer.render();
     }
     state.partner = null;
-    renderFusion();
+    renderSeq(); renderFusion();
   }
 
   // Draw the placed partner and the linker path. Called again after any edit
@@ -277,14 +292,71 @@
              reach: geo ? geo.reach : 0, fromEnd: fromEnd };
   }
 
+
+  // Rank every residue of the host as a place to attach the partner. A cheap
+  // neighbour count narrows the field first, because the full measure needs a
+  // solvent-accessible surface for each candidate.
+  function suggestSites(partnerR) {
+    const aa = state.res.order.filter((r) => r.isAA && !state.hiddenChains.has(r.chain));
+    const coarse = [];
+    for (const r of aa) {
+      const ca = r.atoms.CA; if (!ca) continue;
+      const n = state.grid.near(ca, 10).length;                 // crowding
+      const loop = (state.ss.get(r.key) || 'C') === 'C' ? 1 : 0;
+      coarse.push({ r: r, n: n, loop: loop });
+    }
+    coarse.sort((a, b) => (b.loop - a.loop) || (a.n - b.n));
+    const short = coarse.slice(0, Math.min(70, coarse.length));
+    const geo = linkerGeometry(currentLinkerSeq());
+    const scored = short.map((c) => {
+      const f = fusionScore(c.r, partnerR, geo, null);
+      return { r: c.r, f: f };
+    });
+    scored.sort((a, b) => b.f.score - a.f.score);
+    return scored.slice(0, 10);
+  }
+
+  function renderSuggestions() {
+    const box = $('fuSuggest'); box.innerHTML = '';
+    if (!state.atoms) return;
+    const pr = state.partner;
+    const kDa = pr ? pr.n * 0.11 : 27;
+    busy(true);
+    setTimeout(() => {
+      try {
+        const top = suggestSites(enzymeRadius(kDa));
+        box.appendChild(el('h3', null, t('suggestedSites')));
+        const tb = el('table', 'data');
+        tb.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('secStructure') + '</th><th>' +
+          t('sasaLbl') + '</th><th>' + t('scoreLbl') + '</th></tr>';
+        for (const x of top) {
+          const tr = el('tr', 'click');
+          tr.innerHTML = '<td>' + x.r.resn + ' ' + x.r.resi + (state.chains.size > 1 ? ' ' + x.r.chain : '') + '</td>' +
+            '<td>' + t({ H: 'helix', E: 'sheet', C: 'coil' }[state.ss.get(x.r.key) || 'C']) + '</td>' +
+            '<td>' + (x.f.rel == null ? '—' : Math.round(x.f.rel * 100) + '%') + '</td>' +
+            '<td><span class="pill ' + (x.f.score >= 65 ? 'good' : x.f.score >= 40 ? '' : 'bad') + '">' +
+            Math.round(x.f.score) + '</span></td>';
+          tr.onclick = () => { clearSelection(); focusResidue(x.r.key); selectTab('link'); };
+          tb.appendChild(tr);
+        }
+        box.appendChild(tb);
+        box.appendChild(el('p', 'note', t('suggestNote')));
+      } catch (e) { box.appendChild(el('p', 'muted small', String(e.message))); }
+      busy(false);
+    }, 10);
+  }
+
   function renderFusion() {
     const box = $('lkFusion'); if (!box) return;
     box.innerHTML = '';
     const quick = $('fuQuick');
     if (quick && !quick.childElementCount) {
       for (const qp of QUICK_PARTNERS) {
-        const c = el('button', 'chip', t(qp.key));
-        c.onclick = () => { $('fuSearch').value = qp.q; loadPartner(qp.q); };
+        const c = el('button', 'chip' + (qp.local ? ' local' : ''), t(qp.key));
+        c.onclick = () => {
+          if (qp.local) { loadLocalPartner(qp.local); return; }
+          $('fuSearch').value = qp.q; loadPartner(qp.q);
+        };
         quick.appendChild(c);
       }
     }
@@ -728,6 +800,14 @@
     $('fuSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadPartner($('fuSearch').value); } });
     $('fuPlace').onclick = () => placeFusion();
     $('fuClear').onclick = () => clearPartner();
+    $('fuFileBtn').onclick = () => $('fuFile').click();
+    $('fuFile').onchange = (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => { try { setPartnerFromText(String(rd.result), f.name, null); banner(''); } catch (err) { banner(err.message, true); } };
+      rd.readAsText(f);
+    };
+    $('fuSuggestBtn').onclick = () => renderSuggestions();
     $('fuNterm').onclick = () => { if (state.partner) { $('fuRes').value = state.partner.first; } };
     $('fuCterm').onclick = () => { if (state.partner) { $('fuRes').value = state.partner.last; } };
     bindGrip();
