@@ -46,11 +46,16 @@
         <option value="ss" data-i18n="bySS">İkincil yapı</option>
       </select>
       <label class="chk"><input type="checkbox" id="showSurf"> <span data-i18n="surface">Yüzey</span></label>
+      <button id="zoomOut" class="ghost sm zbtn" aria-label="Zoom out">−</button>
+      <button id="zoomIn" class="ghost sm zbtn" aria-label="Zoom in">+</button>
       <button id="resetView" class="ghost sm" data-i18n="reset">Sıfırla</button>
     </div>
   </section>
 
-  <div id="seqStrip" hidden><div id="seqChains"></div><div id="seqLegend" class="seqlegend"></div></div>
+  <div id="seqStrip" hidden>
+    <button id="seqToggle" class="ghost sm seqtoggle" hidden>Diziyi gizle</button>
+    <div id="seqChains"></div><div id="seqLegend" class="seqlegend"></div>
+  </div>
 
   <section id="panel">
     <button id="grip" aria-label="Expand panel"><span class="gripbar"></span></button>
@@ -147,6 +152,7 @@
 <script src="linkers.js"></script>
 <script src="structure.js"></script>
 <script src="app-a.js"></script>
+<script src="annot.js"></script>
 <script src="app-b.js"></script>
 </body>
 </html>

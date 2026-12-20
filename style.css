@@ -213,3 +213,22 @@ button.hetline:hover{background:var(--soft)}
            border:1px solid var(--line); border-radius:9px; background:var(--bg); color:var(--fg)}
 .usebox{border-left:3px solid var(--accent); padding:8px 0 8px 11px; margin-top:12px; color:var(--fg)}
 .usebox[hidden]{display:none}
+
+/* ---------- UniProt / RCSB annotations ---------- */
+.ftag{display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; margin-right:4px;
+      border:1px solid var(--line); white-space:nowrap}
+.ftag.tm{border-color:#c2451f; color:#c2451f}
+.ftag.sig{border-color:#7a4fc0; color:#7a4fc0}
+.ftag.dom{border-color:#2f6fd0; color:#2f6fd0}
+.ftag.site{border-color:#1d7a4c; color:#1d7a4c}
+.ftag.mot{border-color:#d98324; color:#d98324}
+.ftag.chain{border-color:var(--muted); color:var(--muted)}
+.warnbox{border-left:3px solid var(--warn); padding:8px 0 8px 11px; margin:10px 0 0; color:var(--fg)}
+.seqtoggle{margin:2px 0 4px}
+.cidbtn{background:transparent; border:1px solid var(--line); border-radius:6px; padding:2px 7px;
+        color:var(--muted); font-size:12px; cursor:pointer}
+.cidbtn.off{opacity:.4; text-decoration:line-through}
+.zbtn{min-width:34px; font-size:16px; line-height:1; padding:5px 8px}
+.mutlist{margin-bottom:10px}
+.chip.mutchip{border-color:var(--warn); color:var(--warn)}
+.chip.mutchip.on{background:var(--warn); color:#fff}
