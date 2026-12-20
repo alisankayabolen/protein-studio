@@ -54,6 +54,24 @@ function outwardAt(res, allXyz) {
   return V.norm(v) < 1e-6 ? [0, 0, 1] : V.unit(v);
 }
 
+/* Where a linker actually leaves the chain.
+
+   A fusion construct does not hang the partner off a side chain: it cuts the
+   backbone between two residues and splices the linker into that peptide
+   bond. So the point is the middle of C(i)–N(i+1), not CA(i), and at a
+   terminus it is the free C or N itself. `a` is residue i and `b` is i+1;
+   either may be null when the junction is a chain end. */
+function junctionAnchor(a, b, allXyz) {
+  const c = centroidOf(allXyz);
+  let p = null;
+  if (a && b && a.atoms.C && b.atoms.N) p = V.mul(V.add(a.atoms.C, b.atoms.N), 0.5);
+  else if (b && !a) p = b.atoms.N || b.atoms.CA;          // before the first residue
+  else if (a && !b) p = a.atoms.C || a.atoms.CA;          // after the last residue
+  else p = (a && a.atoms.C) || (b && b.atoms.N) || (a || b).atoms.CA;
+  const v = V.sub(p, c);
+  return { anchor: p, normal: V.norm(v) < 1e-6 ? [0, 0, 1] : V.unit(v) };
+}
+
 /* Place `partner` (a parsed structure) against `host`.
    hostRes / partnerRes are the attachment residues.
    Returns { gap, pose, tried } where pose maps a partner coordinate to world. */
@@ -61,11 +79,13 @@ function placePartner(hostAtoms, hostGridCA, hostRes, partner, partnerRes, opts)
   opts = opts || {};
   const spins = opts.spins || 12;
   const hostXyz = hostAtoms.map((a) => a.xyz);
-  const nH = outwardAt(hostRes, hostXyz);
   const pXyz = partner.atoms.map((a) => a.xyz);
-  const nP = outwardAt(partnerRes, pXyz);
-  const anchorH = hostRes.atoms.CA || hostRes.list[0].xyz;
-  const anchorP = partnerRes.atoms.CA || partnerRes.list[0].xyz;
+  // When the caller knows the junction the linker is spliced into, leave from
+  // there; otherwise fall back to the residue's own CA.
+  const hj = opts.hostJunction || { anchor: hostRes.atoms.CA || hostRes.list[0].xyz, normal: outwardAt(hostRes, hostXyz) };
+  const pj = opts.partnerJunction || { anchor: partnerRes.atoms.CA || partnerRes.list[0].xyz, normal: outwardAt(partnerRes, pXyz) };
+  const nH = hj.normal, nP = pj.normal;
+  const anchorH = hj.anchor, anchorP = pj.anchor;
 
   // turn the partner so its attachment faces the host
   const base = alignRotation(nP, V.mul(nH, -1));

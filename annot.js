@@ -50,7 +50,13 @@ async function fetchUniProtAnnotations(acc) {
       break;
     }
   }
-  return { acc: acc, features: feats, location: loc, length: (d.sequence || {}).length };
+  const gn = (d.genes || [])[0] || {};
+  return {
+    acc: acc, features: feats, location: loc, length: (d.sequence || {}).length,
+    gene: (gn.geneName || {}).value || null,
+    organism: (d.organism || {}).scientificName || null,
+    protein: (((d.proteinDescription || {}).recommendedName || {}).fullName || {}).value || null
+  };
 }
 
 // Which protein is each chain of a PDB entry, and which part of it.
