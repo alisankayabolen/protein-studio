@@ -74,7 +74,8 @@
       n: n, gs: gs, pro: pro, kind: kind,
       extended: 3.5 * n, helix: 1.5 * n, rg: rg, ree: Math.sqrt(6) * rg,
       charge: seq.split('').reduce((a, c) => a + ('DE'.indexOf(c) >= 0 ? -1 : 'KR'.indexOf(c) >= 0 ? 1 : 0), 0),
-      reach: (helical || pro > 0.25) ? 1.5 * n : 3.5 * n
+      reach: (helical || pro > 0.25) ? 1.5 * n : Math.sqrt(6) * rg,
+      maxReach: 3.5 * n
     };
   }
 
@@ -476,7 +477,10 @@
       const txt = await NET.text(url);
       if (hit && !meta.title) meta.title = hit.name + (hit.gene ? '  (' + hit.gene + ')' : '');
       ingest(txt, meta);
-    } catch (e) { netError(e); }
+    } catch (e) {
+      if (/HTTP 404/.test(e.message || '')) banner(t('noAfModel', acc), true);
+      else netError(e);
+    }
     busy(false);
   }
 
@@ -610,14 +614,17 @@
     for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => selectTab(b.dataset.tab);
     $('colorMode').onchange = () => applyStyle();
     $('showSurf').onchange = () => applyStyle();
-    $('resetView').onclick = () => { if (state.viewer) { state.viewer.zoomTo(); state.viewer.render(); } };
+    $('resetView').onclick = () => { if (state.viewer) { state.rangeHi = null; applyStyle(); state.viewer.zoomTo(); state.viewer.render(); } };
+    $('zoomIn').onclick = () => { if (state.viewer) { state.viewer.zoom(1.25, 200); } };
+    $('zoomOut').onclick = () => { if (state.viewer) { state.viewer.zoom(0.8, 200); } };
+    $('seqToggle').onclick = () => { state.seqCollapsed = !state.seqCollapsed; renderSeq(); };
     $('lkGo').onclick = () => renderLinker();
     $('lkPreset').onchange = () => {
       const L = (window.LINKER_LIBRARY || []).find((x) => x.id === $('lkPreset').value);
       if (L) { $('lkSeq').value = L.seq; renderLinkerProps(); }
     };
     $('lkSeq').oninput = () => renderLinkerProps();
-    $('lkShow').onclick = () => showRange(true);
+    $('lkShow').onclick = () => { if (state.rangeHi) { state.rangeHi = null; applyStyle(); } else showRange(true); };
     for (const id of ['lkChain', 'lkFrom', 'lkTo']) $(id).addEventListener('change', () => showRange(false));
     $('lkPartner').onchange = () => renderFusion();
     bindGrip();
