@@ -267,79 +267,115 @@
     }, 10);
   }
 
-  function fusionScore(r, R, geo, gap) {
-    const bur = burialOf(r);
-    // the backbone is what an inserted chain actually attaches to
-    const bbOpen = bur.bb;
+  // Context for scoring: whichever molecule the residue belongs to.
+  function hostContext() {
+    return { grid: state.grid, ss: state.ss, chains: state.chains, isAF: state.isAF, res: state.res };
+  }
+  function partnerContext() {
+    const pr = state.partner; if (!pr) return null;
+    if (!pr.ctx) {
+      const grid = new P.Grid(pr.atoms, 5.0);
+      const ss = new Map();
+      for (const [, list] of pr.chains) for (const [k, v] of P.secondaryStructure(list)) ss.set(k, v);
+      const aa = pr.res.order.filter((r) => r.isAA);
+      const mb = aa.reduce((a, r) => a + r.bmean, 0) / Math.max(1, aa.length);
+      pr.ctx = { grid: grid, ss: ss, chains: pr.chains, res: pr.res,
+                 isAF: mb > 45 && mb <= 100 && pr.atoms.every((a) => a.b <= 100) };
+    }
+    return pr.ctx;
+  }
+
+  function burialIn(r, ctx) {
+    const side = P.sidechainAtomNames(r.resn);
+    const sasa = P.atomSASA(r.list, ctx.grid, 1.4);
+    const max = P.MAXASA[r.resn];
+    return {
+      total: sasa.total, rel: max ? sasa.total / max : null,
+      bb: sasa.per.filter((x) => ['N', 'CA', 'C', 'O'].indexOf(x.atom.name) >= 0).reduce((a, x) => a + x.area, 0)
+    };
+  }
+
+  // R is the radius of what will hang off this point; gap, when known, is the
+  // measured distance the linker must cover.
+  function siteScore(r, ctx, R, geo, gap) {
+    const bur = burialIn(r, ctx);
     const exposure = Math.min(1, (bur.rel == null ? 0 : bur.rel) / 0.35);
-    const chain = state.chains.get(r.chain) || [];
+    const chain = ctx.chains.get(r.chain) || [];
     const near = chain.filter((x) => x.isAA && Math.abs(x.resi - r.resi) <= 3);
-    const loop = near.filter((x) => (state.ss.get(x.key) || 'C') === 'C').length / Math.max(1, near.length);
+    const loop = near.filter((x) => (ctx.ss.get(x.key) || 'C') === 'C').length / Math.max(1, near.length);
     let soft = loop;
-    if (state.isAF) soft = 0.5 * loop + 0.5 * Math.min(1, Math.max(0, (85 - r.bmean) / 35));
+    if (ctx.isAF) soft = 0.5 * loop + 0.5 * Math.min(1, Math.max(0, (85 - r.bmean) / 35));
     const aa = chain.filter((x) => x.isAA);
-    const fromEnd = Math.min(Math.abs(r.resi - aa[0].resi), Math.abs(aa[aa.length - 1].resi - r.resi));
+    const fromEnd = aa.length ? Math.min(Math.abs(r.resi - aa[0].resi), Math.abs(aa[aa.length - 1].resi - r.resi)) : 0;
     const terminal = fromEnd <= 5 ? 1 : fromEnd <= 15 ? 0.7 : 0.45;
     const probe = Math.min(R, 12);
-    const open = P.atomSASA(r.list, state.grid, Math.max(5, probe)).total;
+    const open = P.atomSASA(r.list, ctx.grid, Math.max(5, probe)).total;
     const room = Math.min(1, open / (probe >= 10 ? 120 : 80));
     const needed = (gap != null) ? gap : (R + 5);
     const span = !geo ? 0 : Math.min(1, geo.reach / Math.max(1, needed));
-    const score = 100 * (0.25 * exposure + 0.15 * (bbOpen > 15 ? 1 : bbOpen / 15) + 0.18 * soft +
+    const score = 100 * (0.25 * exposure + 0.15 * (bur.bb > 15 ? 1 : bur.bb / 15) + 0.18 * soft +
       0.12 * terminal + 0.15 * room + 0.15 * span);
-    return { R: R, score: score, exposure: exposure, bbOpen: bbOpen, soft: soft, terminal: terminal,
+    return { R: R, score: score, exposure: exposure, bbOpen: bur.bb, soft: soft, terminal: terminal,
              room: room, span: span, rel: bur.rel, loop: loop, open: open, needed: needed,
-             reach: geo ? geo.reach : 0, fromEnd: fromEnd };
+             reach: geo ? geo.reach : 0, fromEnd: fromEnd, placed: gap != null };
   }
+  function fusionScore(r, R, geo, gap) { return siteScore(r, hostContext(), R, geo, gap); }
 
-
-  // Rank every residue of the host as a place to attach the partner. A cheap
-  // neighbour count narrows the field first, because the full measure needs a
-  // solvent-accessible surface for each candidate.
-  function suggestSites(partnerR) {
-    const aa = state.res.order.filter((r) => r.isAA && !state.hiddenChains.has(r.chain));
+  // Rank every residue of a molecule as a place to attach the other one. A
+  // cheap neighbour count narrows the field first, because the full measure
+  // needs a solvent-accessible surface for each candidate.
+  function suggestSites(ctx, R, hidden) {
+    const aa = ctx.res.order.filter((r) => r.isAA && !(hidden && hidden.has(r.chain)));
     const coarse = [];
     for (const r of aa) {
       const ca = r.atoms.CA; if (!ca) continue;
-      const n = state.grid.near(ca, 10).length;                 // crowding
-      const loop = (state.ss.get(r.key) || 'C') === 'C' ? 1 : 0;
-      coarse.push({ r: r, n: n, loop: loop });
+      coarse.push({ r: r, n: ctx.grid.near(ca, 10).length, loop: (ctx.ss.get(r.key) || 'C') === 'C' ? 1 : 0 });
     }
     coarse.sort((a, b) => (b.loop - a.loop) || (a.n - b.n));
-    const short = coarse.slice(0, Math.min(70, coarse.length));
     const geo = linkerGeometry(currentLinkerSeq());
-    const scored = short.map((c) => {
-      const f = fusionScore(c.r, partnerR, geo, null);
-      return { r: c.r, f: f };
-    });
+    const scored = coarse.slice(0, Math.min(70, coarse.length))
+      .map((c) => ({ r: c.r, f: siteScore(c.r, ctx, R, geo, null) }));
     scored.sort((a, b) => b.f.score - a.f.score);
     return scored.slice(0, 10);
   }
 
+  function suggestTable(top, ctx, onPick) {
+    const tb = el('table', 'data');
+    tb.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('secStructure') + '</th><th>' +
+      t('sasaLbl') + '</th><th>' + t('preScore') + '</th></tr>';
+    for (const x of top) {
+      const tr = el('tr', 'click');
+      tr.innerHTML = '<td>' + x.r.resn + ' ' + x.r.resi + (ctx.chains.size > 1 ? ' ' + x.r.chain : '') + '</td>' +
+        '<td>' + t({ H: 'helix', E: 'sheet', C: 'coil' }[ctx.ss.get(x.r.key) || 'C']) + '</td>' +
+        '<td>' + (x.f.rel == null ? '—' : Math.round(x.f.rel * 100) + '%') + '</td>' +
+        '<td><span class="pill ' + (x.f.score >= 65 ? 'good' : x.f.score >= 40 ? '' : 'bad') + '">' +
+        Math.round(x.f.score) + '</span></td>';
+      tr.onclick = () => onPick(x.r);
+      tb.appendChild(tr);
+    }
+    return tb;
+  }
+
   function renderSuggestions() {
-    const box = $('fuSuggest'); box.innerHTML = '';
+    const box = $('fuSuggest');
+    if (box.childElementCount) { box.innerHTML = ''; state.suggestOpen = false; return; }   // a toggle
     if (!state.atoms) return;
+    state.suggestOpen = true;
     const pr = state.partner;
-    const kDa = pr ? pr.n * 0.11 : 27;
     busy(true);
     setTimeout(() => {
       try {
-        const top = suggestSites(enzymeRadius(kDa));
-        box.appendChild(el('h3', null, t('suggestedSites')));
-        const tb = el('table', 'data');
-        tb.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('secStructure') + '</th><th>' +
-          t('sasaLbl') + '</th><th>' + t('scoreLbl') + '</th></tr>';
-        for (const x of top) {
-          const tr = el('tr', 'click');
-          tr.innerHTML = '<td>' + x.r.resn + ' ' + x.r.resi + (state.chains.size > 1 ? ' ' + x.r.chain : '') + '</td>' +
-            '<td>' + t({ H: 'helix', E: 'sheet', C: 'coil' }[state.ss.get(x.r.key) || 'C']) + '</td>' +
-            '<td>' + (x.f.rel == null ? '—' : Math.round(x.f.rel * 100) + '%') + '</td>' +
-            '<td><span class="pill ' + (x.f.score >= 65 ? 'good' : x.f.score >= 40 ? '' : 'bad') + '">' +
-            Math.round(x.f.score) + '</span></td>';
-          tr.onclick = () => { clearSelection(); focusResidue(x.r.key); selectTab('link'); };
-          tb.appendChild(tr);
+        const partnerKDa = pr ? pr.n * 0.11 : 27;
+        const hostKDa = state.res.order.filter((r) => r.isAA).length * 0.11;
+        box.appendChild(el('h3', null, t('suggestHost')));
+        box.appendChild(suggestTable(suggestSites(hostContext(), enzymeRadius(partnerKDa), state.hiddenChains),
+          hostContext(), (r) => { clearSelection(); focusResidue(r.key); selectTab('fuse'); }));
+        if (pr) {
+          const pctx = partnerContext();
+          box.appendChild(el('h3', null, t('suggestPartner', pr.label || '')));
+          box.appendChild(suggestTable(suggestSites(pctx, enzymeRadius(hostKDa), null), pctx,
+            (r) => { $('fuRes').value = r.resi; renderSeq(); renderFusion(); }));
         }
-        box.appendChild(tb);
         box.appendChild(el('p', 'note', t('suggestNote')));
       } catch (e) { box.appendChild(el('p', 'muted small', String(e.message))); }
       busy(false);
@@ -377,6 +413,7 @@
     const head = el('p', 'small');
     const cls = f.score >= 65 ? 'good' : f.score >= 40 ? '' : 'bad';
     head.innerHTML = '<span class="pill ' + cls + '">' + Math.round(f.score) + ' / 100</span> ' +
+      '<span class="muted small">' + t(f.placed ? 'scorePlaced' : 'scorePre') + '</span><br>' +
       t('atResidue', host.resn + host.resi + (state.chains.size > 1 ? ' ' + host.chain : ''));
     box.appendChild(head);
 
@@ -662,6 +699,38 @@
   function selectTab(name) {
     for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === name);
     for (const d of document.querySelectorAll('.tabbody')) d.hidden = d.id !== 'tab-' + name;
+    if (name === 'cut') echoLinker();
+    frameForTab(name);
+  }
+
+  // Put on screen whatever the open tab is about.
+  function frameForTab(name) {
+    const v = state.viewer; if (!v || !state.atoms) return;
+    try {
+      if (name === 'res' || name === 'mut') {
+        if (state.focus) { const r = state.res.map.get(state.focus); if (r) { v.zoomTo({ chain: r.chain, resi: r.resi }, 400); return; } }
+      } else if (name === 'iface' && state.iface && state.iface.size) {
+        const byChain = new Map();
+        for (const [, h] of state.iface) {
+          if (!byChain.has(h.res.chain)) byChain.set(h.res.chain, []);
+          byChain.get(h.res.chain).push(h.res.resi);
+        }
+        const first = [...byChain.entries()][0];
+        if (first) { v.zoomTo({ chain: first[0], resi: first[1] }, 400); return; }
+      } else if (name === 'cut' && state.rangeHi) {
+        const rr = (state.chains.get(state.rangeHi.chain) || [])
+          .filter((r) => r.isAA && r.resi >= state.rangeHi.from && r.resi <= state.rangeHi.to);
+        if (rr.length) { v.zoomTo({ chain: state.rangeHi.chain, resi: rr.map((r) => r.resi) }, 400); return; }
+      }
+      v.zoomTo({}, 400);
+    } catch (_) { }
+  }
+
+  function echoLinker() {
+    const box = $('lkSeqEcho'); if (!box) return;
+    const sq = currentLinkerSeq();
+    box.innerHTML = sq ? t('currentLinker') + ': <span class="mono">' + sq + '</span> (' + sq.length + ' aa)'
+                       : t('noLinkerPicked');
   }
   // A hetero group is a "residue" only because the PDB format calls every
   // group one; the tab says Ligand while one is in focus.
@@ -794,8 +863,12 @@
       if (L) { $('lkSeq').value = L.seq; renderLinkerProps(); }
     };
     $('lkSeq').oninput = () => renderLinkerProps();
-    $('lkShow').onclick = () => { if (state.rangeHi) { state.rangeHi = null; applyStyle(); } else showRange(true); };
-    for (const id of ['lkChain', 'lkFrom', 'lkTo']) $(id).addEventListener('change', () => showRange(false));
+    $('lkShow').onclick = () => {
+      if (state.rangeHi) { state.rangeHi = null; applyStyle(); } else showRange(true);
+      $('lkShow').textContent = state.rangeHi ? t('hideRange') : t('showRange');
+    };
+    // the live update only follows a highlight the user has turned on
+    for (const id of ['lkChain', 'lkFrom', 'lkTo']) $(id).addEventListener('change', () => { if (state.rangeHi) showRange(false); });
     $('fuGo').onclick = () => loadPartner($('fuSearch').value);
     $('fuSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadPartner($('fuSearch').value); } });
     $('fuPlace').onclick = () => placeFusion();
