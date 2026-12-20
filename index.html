@@ -26,6 +26,7 @@
     <hr>
     <div class="langrow"><span class="muted small" data-i18n="menuLang">Dil</span>
       <button data-lang="tr">Türkçe</button><button data-lang="en">English</button></div>
+    <button data-act="lessons" data-i18n="menuLessons">Dersler</button>
     <button data-act="about" data-i18n="menuAbout">Yöntem ve kaynaklar</button>
   </div>
 </header>
@@ -74,6 +75,7 @@
       <button data-tab="iface" data-i18n="tabIface">Arayüz</button>
       <button data-tab="fuse" data-i18n="tabFusion">Füzyon</button>
       <button data-tab="cut" data-i18n="tabCut">Kesim</button>
+      <button data-tab="exp" data-i18n="tabExpr">İfade</button>
     </nav>
 
     <div class="tabbody" id="tab-info"><div id="infoBody"></div></div>
@@ -102,9 +104,21 @@
       <div class="row gap"><input id="fuSearch" type="search" placeholder="GFP, Cre, P42212…"><button id="fuGo" data-i18n="fetchPartner">Getir</button></div>
       <div id="fuQuick" class="pickfilter"></div>
       <div id="fuInfo"></div>
+      <div class="row wrap gap">
+        <label class="fld"><span data-i18n="hostJunctionLbl">Ana yapıda bağlantı</span>
+          <select id="fuWhere">
+            <option value="after" data-i18n="afterSel">seçili kalıntıdan sonra</option>
+            <option value="before" data-i18n="beforeSel">seçili kalıntıdan önce</option>
+          </select></label>
+      </div>
       <div id="fuControls" hidden>
         <div class="row wrap gap">
           <label class="fld"><span data-i18n="partnerResidue">Ortakta nokta</span> <input id="fuRes" type="number" inputmode="numeric"></label>
+          <label class="fld"><span data-i18n="partnerJunctionLbl">Ortakta bağlantı</span>
+            <select id="fuPartnerWhere">
+              <option value="after" data-i18n="afterSel">seçili kalıntıdan sonra</option>
+              <option value="before" data-i18n="beforeSel">seçili kalıntıdan önce</option>
+            </select></label>
           <button id="fuNterm" class="ghost sm">N</button>
           <button id="fuCterm" class="ghost sm">C</button>
           <button id="fuPlace" data-i18n="placeIt">Yerleştir</button>
@@ -116,6 +130,15 @@
       <div class="row gap"><button id="fuSuggestBtn" class="ghost sm" data-i18n="suggestBtn">İyi bağlanma noktalarını öner</button></div>
       <div id="fuSuggest"></div>
       <div id="lkFusion"></div>
+    </div>
+
+    <div class="tabbody" id="tab-exp" hidden>
+      <p class="muted small" data-i18n="exprIntro">Bu sekme proteinin hangi dokuda, hangi düzeyde bulunduğunu canlı olarak getirir.</p>
+      <div class="row gap">
+        <input id="exGene" type="search" spellcheck="false" placeholder="CD63, APOE, PCSK9…">
+        <button id="exGo" data-i18n="fetchExpr">Getir</button>
+      </div>
+      <div id="exBody"></div>
     </div>
 
     <div class="tabbody" id="tab-cut" hidden>
@@ -138,6 +161,15 @@
     </div>
   </section>
 </main>
+
+<div id="lessonBar" hidden></div>
+
+<dialog id="lessonDlg">
+  <h2 data-i18n="lessonsTitle">Dersler</h2>
+  <p class="muted small" data-i18n="lessonsIntro">Her ders birkaç adım sürer ve yapı üzerinde ilerler.</p>
+  <div id="lessonList"></div>
+  <form method="dialog"><button data-i18n="close">Kapat</button></form>
+</dialog>
 
 <dialog id="loadDlg">
   <h2 data-i18n="loadTitle">Yapı yükle</h2>
@@ -183,5 +215,7 @@
 <script src="app-a.js"></script>
 <script src="annot.js"></script>
 <script src="app-b.js"></script>
+<script src="expr.js"></script>
+<script src="lesson.js"></script>
 </body>
 </html>
