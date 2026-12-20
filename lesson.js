@@ -360,11 +360,36 @@ const LESSON = (function () {
 
   function bar() { return $('lessonBar'); }
 
+  /* The bar covers the top of the 3D view, and the viewer centres a structure
+     in the whole canvas, so the middle of the protein sat behind the text. It
+     is framed as usual and then pushed down by half the bar's height, into the
+     space the bar leaves. Framing first makes this repeatable: the pan is
+     applied once to a known camera rather than stacking up step after step. */
+  let panned = 0;
+  function panBelowBar() {
+    const v = state.viewer, b = bar();
+    if (!v || !b || b.hidden || !state.atoms) return;
+    try {
+      // undo the previous push first: some tabs do not re-frame, and without
+      // this the offset stacked up step after step until the protein walked
+      // off the bottom of the view
+      if (panned) { v.translate(0, panned, 0); panned = 0; }
+      if (typeof frameForTab === 'function') frameForTab(state.tab || 'info');
+      const h = b.getBoundingClientRect().height;
+      const w = document.getElementById('viewerWrap').getBoundingClientRect().height;
+      const dy = Math.round(Math.min(h, w * 0.6) / 2);
+      if (dy > 8) { v.translate(0, -dy, 160); panned = dy; v.render(); }
+    } catch (_) { }
+  }
+
   function close() {
     cur = null; idx = 0;
     const b = bar(); if (b) { b.hidden = true; b.innerHTML = ''; b.classList.remove('collapsed'); }
+    panned = 0;
     document.body.classList.remove('lesson-on');
-    if (state.viewer) setTimeout(() => { try { state.viewer.resize(); } catch (_) { } }, 220);
+    if (state.viewer) setTimeout(() => {
+      try { state.viewer.resize(); if (typeof frameForTab === 'function') frameForTab(state.tab || 'info'); } catch (_) { }
+    }, 220);
     point(null);
   }
 
@@ -413,6 +438,7 @@ const LESSON = (function () {
       b.classList.toggle('collapsed', folded);
       if (!folded) b.style.maxHeight = '';
       fold.textContent = folded ? '▴' : '▾';
+      setTimeout(panBelowBar, 60);
     };
     head.appendChild(fold);
     const x = el('button', 'ghost sm', '✕');
@@ -437,6 +463,7 @@ const LESSON = (function () {
     // moves everything; point again once that has settled.
     setTimeout(() => point(step.point), 120);
     setTimeout(() => point(step.point), 800);
+    setTimeout(panBelowBar, 320);
 
     // A step that asks something of the reader keeps Next shut until it is done.
     // a handle to give the text more or less room, and a tap to fold it
@@ -505,7 +532,7 @@ const LESSON = (function () {
       const tap = drag.moved < 6;
       drag = null;
       try { grip.releasePointerCapture(e.pointerId); } catch (_) { }
-      if (tap && fold) fold.click();
+      if (tap && fold) fold.click(); else setTimeout(panBelowBar, 60);
     };
     grip.addEventListener('pointerup', end);
     grip.addEventListener('pointercancel', end);

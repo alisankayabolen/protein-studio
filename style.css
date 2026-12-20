@@ -58,8 +58,11 @@ main{flex:1 1 auto; display:flex; flex-direction:column; min-height:0}
 /* ---- sequence strip ---- */
 #seqStrip{flex:0 0 auto; border-bottom:1px solid var(--line); overflow-x:auto; padding:6px 10px; background:var(--bg)}
 .seqrow{display:flex; align-items:center; gap:8px; margin:3px 0}
-.seqrow .cid{font-size:11px; color:var(--muted); position:sticky; left:0; background:var(--bg); padding-right:5px;
-              max-width:92px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left}
+/* The ruler row and the letter row each start with this cell, so it has to be
+   one fixed width or the numbers stop lining up with the letters below them. */
+.seqrow .cid{flex:0 0 84px; width:84px; box-sizing:border-box; font-size:11px; color:var(--muted);
+             position:sticky; left:0; z-index:2; background:var(--bg); padding-right:6px;
+             overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left}
 .seqrow .cells{display:flex}
 .cell{font:12px/1 var(--mono); width:13px; height:22px; display:grid; place-items:center;
       border-radius:3px; cursor:pointer; user-select:none}
@@ -226,7 +229,8 @@ button.hetline:hover{background:var(--soft)}
 .ftag.chain{border-color:var(--muted); color:var(--muted)}
 .warnbox{border-left:3px solid var(--warn); padding:8px 0 8px 11px; margin:10px 0 0; color:var(--fg)}
 .seqtoggle{margin:2px 0 4px}
-.cidbtn{background:transparent; border:1px solid var(--line); border-radius:6px; padding:2px 7px;
+.cidbtn{background:transparent; border:1px solid var(--line); border-radius:6px; padding:2px 5px;
+        max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
         color:var(--muted); font-size:12px; cursor:pointer}
 .cidbtn.off{opacity:.4; text-decoration:line-through}
 .zbtn{min-width:34px; font-size:16px; line-height:1; padding:5px 8px}
