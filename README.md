@@ -50,6 +50,34 @@ r = +0.89.
 
 It does not predict folding, compute ddG, or perform docking.
 
+## Binding
+
+The binding tab measures what holds two chains together and what a mutation
+does to it. Buried surface area is SASA(A alone) + SASA(B alone) - SASA(AB);
+the same subtraction per residue ranks who is actually carrying the interface.
+Salt bridges (4.0 A), polar contacts (3.5 A), hydrophobic contacts (4.5 A) and
+clashes are counted only across the interface. Mutate, and it all recomputes
+against the unmutated baseline.
+
+Checked against the HIV-1 protease dimer in `demo/1hvr.pdb`: 4073 A^2 buried in
+total, and the top contributors come out as Phe99, Leu97, Leu5 and Ile50 — the
+four-stranded sheet the two chain termini weave together, plus the flap tip,
+which is the dimerisation interface described in the literature. Mutating
+Phe99 to alanine costs about 160 A^2 of buried area and three interface
+residues while leaving the salt bridges intact, which is the expected signature
+for a residue that contributes through hydrophobic burial rather than a
+specific bond.
+
+Contacts are keyed by chain and position, never by residue name, since the name
+is exactly what a substitution changes.
+
+This is not docking and not a ddG. Where only one chain is loaded there is
+nothing to measure, and the tab says so, then shows the binding regions UniProt
+annotates and can ask the RCSB search API whether any entry holds this protein
+together with a named partner. For ApoE with LDLR or APOER2 the answer is that
+no such structure exists, so the app offers the annotated receptor-binding
+region (158-168 in UniProt numbering, 140-150 mature) rather than a number.
+
 ## Expression
 
 The expression tab fetches, live from the browser, where a protein is found:
@@ -70,8 +98,8 @@ through Ensembl and linked out to MGI and Bgee.
 
 Six guided lessons, in Turkish and English, each a few steps worked on the
 structure itself: reading a structure, reading one residue, a point mutation,
-interfaces and ligands, choosing a fusion point, and protease access to a
-cleavage site. Steps drive the app, and some hold Next shut until the reader
+interfaces and ligands, choosing a fusion point, protease access to a cleavage
+site, and how a mutation affects binding. Steps drive the app, and some hold Next shut until the reader
 has done the thing, so a lesson is worked rather than watched.
 
 ## Running it
