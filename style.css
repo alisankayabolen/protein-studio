@@ -32,7 +32,7 @@ button.linklike{background:none;border:none;color:var(--muted);text-decoration:u
 
 /* ---- layout ---- */
 main{flex:1 1 auto; display:flex; flex-direction:column; min-height:0}
-#viewerWrap{position:relative; flex:0 0 auto; height:46vh; min-height:240px; background:var(--soft);
+#viewerWrap{position:relative; overflow:hidden; flex:0 0 auto; height:46vh; min-height:240px; background:var(--soft);
             border-bottom:1px solid var(--line)}
 #viewer{position:absolute; inset:0; touch-action:none}
 #viewerBusy{position:absolute; inset:0; display:grid; place-items:center; background:rgba(128,128,128,.12)}
@@ -58,7 +58,8 @@ main{flex:1 1 auto; display:flex; flex-direction:column; min-height:0}
 /* ---- sequence strip ---- */
 #seqStrip{flex:0 0 auto; border-bottom:1px solid var(--line); overflow-x:auto; padding:6px 10px; background:var(--bg)}
 .seqrow{display:flex; align-items:center; gap:8px; margin:3px 0}
-.seqrow .cid{font-size:12px; color:var(--muted); position:sticky; left:0; background:var(--bg); padding-right:4px}
+.seqrow .cid{font-size:11px; color:var(--muted); position:sticky; left:0; background:var(--bg); padding-right:5px;
+              max-width:92px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left}
 .seqrow .cells{display:flex}
 .cell{font:12px/1 var(--mono); width:13px; height:22px; display:grid; place-items:center;
       border-radius:3px; cursor:pointer; user-select:none}
@@ -287,7 +288,7 @@ button.hetline:hover{background:var(--soft)}
 #lessonBar[hidden]{display:none !important}
 /* While a lesson runs the view gets a little taller, since the bar sits over
    its top and the structure needs what is left. */
-body.lesson-on #viewerWrap{min-height:300px}
+body.lesson-on #viewerWrap{min-height:200px}
 .lessonhead{display:flex; align-items:center; gap:8px; margin-bottom:4px}
 .lessonhead b{flex:1 1 auto; min-width:0}
 .lessontext{margin:4px 0 8px; font-size:14px; line-height:1.5}
@@ -301,3 +302,32 @@ body.lesson-on #viewerWrap{min-height:300px}
   animation:lessonpulse 1.4s ease-in-out infinite}
 @keyframes lessonpulse{0%,100%{outline-color:var(--accent)}50%{outline-color:transparent}}
 @media (prefers-reduced-motion:reduce){.lessonpoint{animation:none}}
+
+/* a handle on the bottom edge of the lesson bar: drag to give the text more or
+   less room, tap to fold it away */
+.lessongrip{position:sticky; bottom:-16px; left:0; right:0; height:14px; margin:2px -14px -10px;
+  display:flex; align-items:center; justify-content:center; cursor:ns-resize; touch-action:none;
+  background:linear-gradient(to bottom, transparent, var(--bg) 60%)}
+.lessongrip span{display:block; width:40px; height:3px; border-radius:2px; background:var(--line)}
+
+/* the zoom pad folds to one button when the view is too short to hold it */
+#zoomPad.tight .zbtn{display:none}
+#zoomPad.tight #zoomMore{display:block}
+#zoomMore{display:none}
+
+/* RNA on the left, protein on the right — the two are not on one scale */
+.twosided{margin:6px 0 10px}
+.tsrow{display:grid; grid-template-columns:minmax(64px,30%) 1fr 1fr; align-items:center; gap:5px; margin:2px 0}
+.tshead{font-size:11px; color:var(--muted); margin-bottom:3px}
+.tshead .tsleft{text-align:right} .tshead .tsright{text-align:left}
+.tslab{font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.tsleft{display:flex; flex-direction:row-reverse; align-items:center; gap:4px}
+.tsright{display:flex; flex-direction:row; align-items:center; gap:4px}
+.tsleft .tsfill,.tsright .tsfill{display:block; height:9px; border-radius:3px; background:var(--accent)}
+.tsfill.prot{background:#7a5bbd}
+.tsfill.prot.lvl0{background:var(--line)}
+.tsfill.prot.lvl1{opacity:.45} .tsfill.prot.lvl2{opacity:.72}
+.tsnum{font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap}
+.rangefld .rangepair{display:inline-flex; align-items:center; gap:4px}
+.rangefld input[type=number]{width:72px}
+.rangedash{color:var(--muted)}

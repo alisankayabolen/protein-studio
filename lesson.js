@@ -411,6 +411,7 @@ const LESSON = (function () {
     fold.onclick = () => {
       folded = !folded;
       b.classList.toggle('collapsed', folded);
+      if (!folded) b.style.maxHeight = '';
       fold.textContent = folded ? '▴' : '▾';
     };
     head.appendChild(fold);
@@ -438,6 +439,14 @@ const LESSON = (function () {
     setTimeout(() => point(step.point), 800);
 
     // A step that asks something of the reader keeps Next shut until it is done.
+    // a handle to give the text more or less room, and a tap to fold it
+    const grip = el('div', 'lessongrip');
+    grip.appendChild(el('span'));
+    bindBarGrip(grip, b, fold);
+    b.appendChild(grip);
+
+    autoFold(b, fold);
+
     if (step.check) {
       const tick = () => {
         let ok = false;
@@ -452,6 +461,54 @@ const LESSON = (function () {
       };
       tick();
     }
+  }
+
+  /* The bar lives inside the 3D view, so when the reader drags the panel up
+     there may be no room for prose at all. Below that point it folds itself
+     to a single line rather than swallowing what is left of the picture. */
+  function autoFold(b, fold) {
+    const w = document.getElementById('viewerWrap');
+    if (!w) return;
+    const apply = () => {
+      const tight = w.getBoundingClientRect().height < 235;
+      if (tight && !folded) {
+        folded = true; b.classList.add('collapsed');
+        if (fold) fold.textContent = '▴';
+      }
+    };
+    apply();
+    if (window.ResizeObserver && !b._ro) {
+      b._ro = new ResizeObserver(apply);
+      b._ro.observe(w);
+    }
+  }
+
+  function bindBarGrip(grip, b, fold) {
+    let drag = null;
+    const w = document.getElementById('viewerWrap');
+    grip.addEventListener('pointerdown', (e) => {
+      drag = { y: e.clientY, h: b.getBoundingClientRect().height, moved: 0 };
+      grip.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    grip.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dy = e.clientY - drag.y;
+      drag.moved = Math.max(drag.moved, Math.abs(dy));
+      if (folded && dy > 6) { folded = false; b.classList.remove('collapsed'); if (fold) fold.textContent = '▾'; }
+      const lim = w ? w.getBoundingClientRect().height : 400;
+      const h = Math.max(44, Math.min(lim, drag.h + dy));
+      b.style.maxHeight = Math.round(h) + 'px';
+    });
+    const end = (e) => {
+      if (!drag) return;
+      const tap = drag.moved < 6;
+      drag = null;
+      try { grip.releasePointerCapture(e.pointerId); } catch (_) { }
+      if (tap && fold) fold.click();
+    };
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
   }
 
   function relabel() { if (cur) draw(); list(); }
