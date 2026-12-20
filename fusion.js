@@ -135,35 +135,89 @@ function placePartner(hostAtoms, hostGridCA, hostRes, partner, partnerRes, opts)
 }
 
 // A smooth path from one anchor to the other whose length matches the linker.
-function linkerPath(a, b, bulgeDir, targetLen, steps) {
-  steps = steps || 24;
-  const chord = V.norm(V.sub(b, a));
+/* Draw the linker as the kind of chain it actually is.
+
+   Both kinds are drawn along the same axis: a curve from one junction to the
+   other that bulges outward until its length matches the linker's contour
+   length. That curve carries the fact that a 40 A chain cannot cross a 7 A gap
+   in a straight line; it has to go around.
+
+   On that axis a rigid linker is wound as the alpha helix it forms, about 1.5 A
+   of rise per residue and 3.6 residues per turn, which reads as a coiled rod.
+   A flexible one gets a few broad, loose waves instead, which reads as a
+   floppy loop.
+
+   This is a cartoon, not a conformation. The axis is matched to the contour
+   length, but the coil and the waves drawn on it add length of their own, so
+   the line on screen is longer than the chain. What it is faithful to is the
+   part that matters when choosing a linker: how far the chain has to reach
+   around, and whether it is a rod or a loop. Nothing here knows the real
+   conformation, and the numbers beside the picture are the honest ones. */
+function linkerPath(a, b, bulgeDir, targetLen, steps, kind) {
+  steps = steps || 64;
+  kind = kind || 'flex';
+  const chordV = V.sub(b, a), chord = V.norm(chordV);
+  const u = chord < 1e-6 ? [0, 0, 1] : V.mul(chordV, 1 / chord);
+  let p1 = V.sub(bulgeDir || [0, 0, 1], V.mul(u, V.dot(bulgeDir || [0, 0, 1], u)));
+  if (V.norm(p1) < 1e-6) p1 = V.cross(u, Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]);
+  p1 = V.unit(p1);
+  const p2 = V.unit(V.cross(u, p1));
   const mid = V.mul(V.add(a, b), 0.5);
-  const arc = (h) => {
-    const ctrl = V.add(mid, V.mul(bulgeDir, h));
+
+  // the axis: a quadratic curve bulged until it is as long as the chain
+  const axisAt = (h, t) => {
+    const ctrl = V.add(mid, V.mul(p1, h));
+    const w = 1 - t;
+    return [w * w * a[0] + 2 * w * t * ctrl[0] + t * t * b[0],
+            w * w * a[1] + 2 * w * t * ctrl[1] + t * t * b[1],
+            w * w * a[2] + 2 * w * t * ctrl[2] + t * t * b[2]];
+  };
+  const axisLen = (h) => {
     let L = 0, prev = a;
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps, u = 1 - t;
-      const p = [u * u * a[0] + 2 * u * t * ctrl[0] + t * t * b[0],
-                 u * u * a[1] + 2 * u * t * ctrl[1] + t * t * b[1],
-                 u * u * a[2] + 2 * u * t * ctrl[2] + t * t * b[2]];
-      L += V.norm(V.sub(p, prev)); prev = p;
-    }
+    for (let i = 1; i <= steps; i++) { const q = axisAt(h, i / steps); L += V.norm(V.sub(q, prev)); prev = q; }
     return L;
   };
+  // a rigid rod keeps its full length; a flexible chain is drawn with part of
+  // its slack in the axis and the rest in the waves, or it looks like a spring
+  const want = kind === 'rigid' ? targetLen : Math.max(chord, chord + (targetLen - chord) * 0.55);
   let h = 0;
-  if (targetLen > chord) {
-    let lo = 0, hi = Math.max(10, targetLen);
-    for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (arc(m) < targetLen) lo = m; else hi = m; }
+  if (want > chord + 0.5) {
+    let lo = 0, hi = Math.max(10, want);
+    for (let i = 0; i < 26; i++) { const m = (lo + hi) / 2; if (axisLen(m) < want) lo = m; else hi = m; }
     h = (lo + hi) / 2;
   }
-  const ctrl = V.add(mid, V.mul(bulgeDir, h));
+
   const pts = [];
+  if (kind === 'rigid') {
+    const turns = Math.max(1, (targetLen / 1.5) / 3.6);
+    const r = 2.2;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, ang = 2 * Math.PI * turns * t;
+      const c = axisAt(h, t);
+      // a frame that follows the axis, so the coil winds around it
+      const tan = V.unit(V.sub(axisAt(h, Math.min(1, t + 0.01)), axisAt(h, Math.max(0, t - 0.01))));
+      let n1 = V.sub(p1, V.mul(tan, V.dot(p1, tan)));
+      if (V.norm(n1) < 1e-6) n1 = p2;
+      n1 = V.unit(n1);
+      const n2 = V.unit(V.cross(tan, n1));
+      const p = V.add(V.add(c, V.mul(n1, r * Math.cos(ang))), V.mul(n2, r * Math.sin(ang)));
+      pts.push({ x: p[0], y: p[1], z: p[2] });
+    }
+    return pts;
+  }
+
+  // flexible: a few broad waves on top of the bulged axis
+  const slack = targetLen / Math.max(chord, 1);
+  const waves = Math.max(1.2, Math.min(3.2, 0.6 * slack + 0.8));
+  const amp = Math.min(0.28 * targetLen, Math.max(1.5, 0.22 * targetLen));
   for (let i = 0; i <= steps; i++) {
-    const t = i / steps, u = 1 - t;
-    pts.push({ x: u * u * a[0] + 2 * u * t * ctrl[0] + t * t * b[0],
-               y: u * u * a[1] + 2 * u * t * ctrl[1] + t * t * b[1],
-               z: u * u * a[2] + 2 * u * t * ctrl[2] + t * t * b[2] });
+    const t = i / steps;
+    const taper = Math.sin(Math.PI * t);
+    const c = axisAt(h, t);
+    const w2 = amp * 0.7 * taper * Math.sin(2 * Math.PI * waves * t);
+    const w3 = amp * 0.45 * taper * Math.cos(2 * Math.PI * waves * t * 0.8);
+    const p = V.add(V.add(c, V.mul(p2, w2)), V.mul(p1, w3 * 0.5));
+    pts.push({ x: p[0], y: p[1], z: p[2] });
   }
   return pts;
 }
