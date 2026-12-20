@@ -100,6 +100,9 @@
     renderInfo(); renderSeq(); renderIface(); renderResidue(); renderMutate(); renderSelBar(); setupLinker();
     selectTab('info'); banner('');
     state.annot = null; state.chainMeta = null; state.annotError = null; state.expr = null;
+    // the pose was measured against the old coordinates, so it is not valid here
+    if (state.partner) { state.partner.pose = null; state.partner.gap = null; state.partner.dock = null; }
+    state.bindBase = null;
     if (typeof loadAnnotationsFor === 'function') loadAnnotationsFor(state.meta);
     return true;
   }
@@ -107,6 +110,7 @@
   function closeStructure() {
     state.atoms = null; state.res = null; state.chains = null; state.grid = null;
     state.sel = []; state.focus = null; state.muts = new Map(); state.iface = new Map(); state.chainInfo = null;
+    if (typeof clearPartnerDrawing === 'function') clearPartnerDrawing();
     if (state.viewer) { state.viewer.removeAllModels(); state.viewer.removeAllLabels(); state.viewer.render(); }
     $('seqStrip').hidden = true; $('seqChains').innerHTML = '';
     $('legend').innerHTML = ''; $('legend').classList.remove('on');
@@ -134,6 +138,9 @@
     if (!state.viewer) state.viewer = $3Dmol.createViewer($('viewer'), { backgroundColor: getBg() });
     state.viewer.removeAllModels();
     state.viewer.removeAllLabels();
+    // the previous structure's partner and linker belong to the previous
+    // structure; they used to hang in space over the new one
+    if (typeof clearPartnerDrawing === 'function') clearPartnerDrawing();
     // Hand the viewer the structure as this app parsed it, not the original
     // text: files with a blank chain column would otherwise leave every
     // chain-based selection empty, and nothing would be drawn.
