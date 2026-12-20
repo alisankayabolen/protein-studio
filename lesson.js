@@ -1,0 +1,337 @@
+'use strict';
+/* lesson.js — guided lessons.
+
+   Each lesson is an ordered list of steps. A step can move the app (load a
+   structure, choose a residue, switch tab, change the colouring) and can
+   require something of the reader before it will go on, so the lesson is
+   worked through rather than watched. Text lives here in both languages
+   rather than in i18n.js, because it is prose that belongs with the step it
+   explains.
+
+   Nothing here teaches the app's buttons for their own sake. Each lesson is
+   built around a question that comes up at the bench. */
+
+const LESSON = (function () {
+
+  const L = () => (typeof LANG !== 'undefined' && LANG === 'tr') ? 'tr' : 'en';
+  const S = (o) => (o && (o[L()] != null ? o[L()] : o.en)) || '';
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Wait until a structure is in place; loadDemo resolves before the viewer
+  // has drawn, and a step that selects a residue needs the residue list.
+  async function needStructure(name) {
+    const want = (name || '').toUpperCase();
+    if (!state.atoms || (state.meta && String(state.meta.accession || '').toUpperCase() !== want)) {
+      await loadDemo(name);
+      for (let i = 0; i < 40 && !state.atoms; i++) await wait(100);
+    }
+  }
+  function residueAt(resi, chain) {
+    if (!state.res) return null;
+    for (const r of state.res.order) if (r.isAA && r.resi === resi && (!chain || r.chain === chain)) return r;
+    return null;
+  }
+  // The most buried residue with a side chain worth looking at — found rather
+  // than hard-coded, so the lesson works on whatever structure is loaded.
+  function mostBuried() {
+    if (!state.res || !state.grid) return null;
+    let best = null;
+    const aa = state.res.order.filter((r) => r.isAA && r.list.length > 5);
+    for (const r of aa.slice(0, 400)) {
+      const max = P.MAXASA[r.resn]; if (!max) continue;
+      const rel = P.atomSASA(r.list, state.grid, 1.4).total / max;
+      if (!best || rel < best.rel) best = { r: r, rel: rel };
+    }
+    return best ? best.r : null;
+  }
+  function setColor(mode) { const s = $('colorMode'); if (s) { s.value = mode; applyStyle(); } }
+
+  const LESSONS = [
+    {
+      id: 'read',
+      title: { tr: 'Bir yapıyı okumak', en: 'Reading a structure' },
+      blurb: { tr: 'Ekranda ne gördüğünü, hangi boyamanın neyi söylediğini ve hangi sayının ne olmadığını.',
+               en: 'What you are looking at, what each colouring says, and what one number is not.' },
+      steps: [
+        {
+          run: async () => { await needStructure('adk'); selectTab('info'); setColor('ss'); },
+          text: {
+            tr: 'Ekranda adenilat kinaz var; bakteriden gelen, ATP ile AMP arasında fosfat taşıyan küçük bir enzim. Gördüğün şerit, omurganın izlediği yol: her aminoasidin bütün atomları değil, sadece zincirin nereden geçtiği. Parmağını sürükleyerek döndür, iki parmakla yaklaştır. Sağdaki ↺ başa döndürür.',
+            en: 'This is adenylate kinase, a small bacterial enzyme that moves a phosphate between ATP and AMP. The ribbon is the path of the backbone: not every atom, just where the chain runs. Drag to turn it, pinch to zoom. The ↺ button puts it back.' }
+        },
+        {
+          run: async () => { setColor('ss'); },
+          text: {
+            tr: 'Şu an ikincil yapıya göre boyalı. Sarmallar (helix) burgu gibi, yapraklar (sheet) yan yana dizili şeritler, kalanı ilmek (loop). Bu ayrım bizim için pratik bir şey söyler: ilmekler esnektir ve yüzeye bakar, bu yüzden linker eklemek ya da kesim bölgesi aramak için ilk bakılacak yer onlardır.',
+            en: 'This is coloured by secondary structure. Helices are the coils, sheets the stacked strands, the rest is loop. That distinction has a practical use: loops are flexible and usually face outwards, so they are the first place to look when adding a linker or hunting a cleavage site.' }
+        },
+        {
+          run: async () => { setColor('hydro'); },
+          text: {
+            tr: 'Şimdi hidrofobikliğe göre boyalı. Koyu renkli, suyu sevmeyen aminoasitler çoğunlukla içeride toplanmış; protein katlanırken onları sudan kaçırır. Yüzeyde kalan büyük hidrofobik yamalar genelde bir şeye bağlanma yeridir ya da sorun çıkarır.',
+            en: 'Now coloured by hydrophobicity. The water-shy residues sit mostly inside; folding buries them away from water. A large hydrophobic patch left on the surface is usually either a binding site or a problem.' }
+        },
+        {
+          run: async () => { setColor('plddt'); },
+          text: {
+            tr: 'Bu boyama en çok yanlış okunan sayıdır. AlphaFold modellerinde B sütununda pLDDT durur: modelin kendine ne kadar güvendiği, 100 iyi demektir. Deneysel yapılarda ise aynı sütunda B-faktör durur: atomun ne kadar oynadığı, yüksek değer kötü çözünmüş demektir. Aynı sütun, zıt anlamlar. Uygulama hangisi olduğunu kendisi anlayıp etiketi ona göre yazar; bu yapı deneysel olduğu için hareketlilik ölçeği kullanılıyor.',
+            en: 'This is the most misread number in the field. In an AlphaFold model the B column holds pLDDT, the model\'s confidence in itself, where 100 is good. In an experimental structure the same column holds the B-factor, how much the atom moves, where high is poorly resolved. Same column, opposite meanings. The app works out which it has and labels it accordingly; this structure is experimental, so it is on a mobility scale.' }
+        },
+        {
+          run: async () => { setColor('chain'); const s = $('seqToggle'); if (s && s.getAttribute('aria-expanded') === 'false') s.click(); },
+          text: {
+            tr: 'Altta dizi şeridi var. Oradaki numaralar yapının kendi numaralandırması; makaledeki ya da UniProt\'taki numara ile aynı olmak zorunda değil. Olgun protein numaralandırması kullanan kaynaklarda sinyal peptidi kadar kayma olur — ApoE\'nin ünlü 112 ve 158 kalıntıları AlphaFold modelinde 130 ve 176\'dır.',
+            en: 'The sequence strip is at the bottom. Those numbers are the structure\'s own; they need not match the paper or UniProt. Sources that number the mature protein are offset by the signal peptide — the famous ApoE residues 112 and 158 are 130 and 176 in the AlphaFold model.' }
+        }
+      ]
+    },
+    {
+      id: 'residue',
+      title: { tr: 'Bir aminoasidi okumak', en: 'Reading one residue' },
+      blurb: { tr: 'Gömülü mü, açıkta mı; komşuları kim; bu sayılar nereden geliyor.',
+               en: 'Buried or exposed, who its neighbours are, and where those numbers come from.' },
+      steps: [
+        {
+          run: async () => { await needStructure('adk'); clearSelection(); selectTab('res'); },
+          text: { tr: 'Yapıda ya da alttaki dizide herhangi bir aminoasidin üzerine dokun. Seçtiğin yer yapıda da işaretlenir.',
+                  en: 'Tap any residue, in the structure or in the sequence strip below. Your pick is marked in the structure too.' },
+          check: () => !!state.focus,
+          hint: { tr: 'Dizi şeridindeki bir harfe dokunmak en kolayı.', en: 'Tapping a letter in the sequence strip is the easiest way.' }
+        },
+        {
+          run: async () => { selectTab('res'); },
+          text: {
+            tr: 'Kalıntı sekmesinde önce durumu var: açıkta mı, yarı gömülü mü, gömülü mü. Bu, yan zincirin çözücüye açık yüzeyinin (SASA) o aminoasidin tek başına durduğundaki azami değerine oranı. Oran %35\'in üstündeyse açıkta sayılır. Altında listelenen komşular 4,5 Å içinde atomu olan kalıntılar; dizide hemen yanındakiler listeden çıkarılır, çünkü onlar sadece peptit bağıyla komşudur, bir şey anlatmaz.',
+            en: 'The residue tab starts with its state: exposed, partly buried, or buried. That is the solvent-accessible surface of the side chain as a fraction of its maximum when standing alone. Above 35 per cent counts as exposed. The neighbours listed below are residues with an atom within 4.5 Å; the ones adjacent in sequence are left out, since they are neighbours only through the peptide bond and say nothing.' }
+        },
+        {
+          run: async () => { const r = mostBuried(); if (r) { clearSelection(); focusResidue(r.key); selectTab('res'); } },
+          text: {
+            tr: 'Şimdi yapının en gömülü kalıntısını seçtim. Komşu listesinin uzunluğuna ve açıklık oranının düşüklüğüne bak, az önceki ile karşılaştır. Çekirdekteki bir kalıntıyı büyütmek yapıyı zorlar; yüzeydekini değiştirmek çoğu zaman serbesttir. Bir sonraki ders tam olarak bunu gösteriyor.',
+            en: 'I have now selected the most buried residue in the structure. Look at how long the neighbour list is and how low the exposure is, and compare it with the one you picked. Enlarging a residue in the core strains the fold; changing one on the surface is usually free. The next lesson shows exactly that.' }
+        }
+      ]
+    },
+    {
+      id: 'mutate',
+      title: { tr: 'Nokta mutasyonu', en: 'A point mutation' },
+      blurb: { tr: 'Yan zinciri yeniden kurmak, çakışmaları okumak, rotamer seçmek.',
+               en: 'Rebuilding a side chain, reading the clashes, choosing a rotamer.' },
+      steps: [
+        {
+          run: async () => { await needStructure('adk'); const r = mostBuried(); if (r) { clearSelection(); focusResidue(r.key); } selectTab('mut'); },
+          text: {
+            tr: 'Gömülü bir kalıntıyı seçili bıraktım. Mutasyon sekmesinden triptofan (W) gibi büyük bir aminoasit seç ve uygula. Uygulama yan zinciri ideal iç koordinatlardan yeniden kurar ve dönebildiği açılar arasından çakışması en az olanı seçer.',
+            en: 'I have left a buried residue selected. In the mutation tab pick something large, tryptophan (W) for instance, and apply it. The app rebuilds the side chain from ideal internal coordinates and picks the rotamer with the least clash.' },
+          check: () => state.muts && state.muts.size > 0,
+          hint: { tr: 'Listeden bir aminoasit seçip "Uygula"ya bas.', en: 'Choose an amino acid from the list and press Apply.' }
+        },
+        {
+          run: async () => { selectTab('mut'); },
+          text: {
+            tr: 'Sonuçta iki şeye bak: çakışma listesi ve rotamer seçenekleri. Çakışma, yeni yan zincirin atomlarının komşu atomlarla van der Waals yarıçaplarının toplamından daha yakın durması demektir. Gömülü bir yere büyük bir yan zincir koyunca bunu görmen beklenir, ve gerçek proteinde de olan budur: çevre ya esner ya da protein kararsızlaşır.',
+            en: 'Look at two things in the result: the clash list and the rotamer choices. A clash means atoms of the new side chain sit closer than the sum of their van der Waals radii. Putting something large in a buried place is expected to show this, and that is what happens in the real protein too: either the surroundings give, or the protein destabilises.' }
+        },
+        {
+          run: async () => { selectTab('mut'); },
+          text: {
+            tr: 'Rotamerler arasında gezinebilirsin: her biri yan zincirin dönebildiği farklı bir açı takımı. Burada bir uyarı: bu uygulama ΔΔG hesaplamaz, yani mutasyonun kaç kcal/mol kararlılık kaybettireceğini söylemez. Söylediği şey fiziksel ve okunabilir olan kısım — yer var mı, ne ile çakışıyor, çevresi ne. Kararlılık tahmini isteyen FoldX ya da Rosetta gibi araçlara bakmalı. İşin bittiğinde mutasyonu geri alabilirsin.',
+            en: 'You can step through rotamers: each is a different set of torsion angles for the side chain. One caution: this app does not compute ΔΔG, so it will not tell you how many kcal/mol of stability a mutation costs. What it tells you is the part that is physical and readable — whether there is room, what it hits, what surrounds it. For a stability estimate you want FoldX or Rosetta. You can undo the mutation when you are done.' }
+        }
+      ]
+    },
+    {
+      id: 'iface',
+      title: { tr: 'Arayüz ve ligand', en: 'Interfaces and ligands' },
+      blurb: { tr: 'İki zincir nerede değiyor, bağlı küçük molekül ne.',
+               en: 'Where two chains touch, and what the bound small molecule is.' },
+      steps: [
+        {
+          run: async () => { await needStructure('1hvr'); selectTab('iface'); },
+          text: {
+            tr: 'Bu HIV-1 proteazı: iki özdeş zincirden oluşan bir homodimer, yani A ve B aynı proteinin iki kopyası. Aktif bölge tam ikisinin arasındadır, bu yüzden tek zincir tek başına iş görmez. Arayüz sekmesi iki zincir arasında 4,5 Å\'dan yakın duran kalıntıları listeler.',
+            en: 'This is HIV-1 protease: a homodimer of two identical chains, so A and B are two copies of the same protein. The active site lies between them, which is why one chain alone does nothing. The interface tab lists residues closer than 4.5 Å across the two chains.' }
+        },
+        {
+          run: async () => { selectTab('info'); },
+          text: {
+            tr: 'Yapıda aminoasit olmayan şeyler de var. Buradaki XK2, bağlanmış bir inhibitör; ligand sekmesinde ne olduğu yazıyor. Yapıdan gelen her üç harfli kod aminoasit değildir: CSO oksitlenmiş sistein, HOH su, SO4 kristalizasyon tamponundan kalan sülfattır. Ligandları ayrı listelememizin sebebi bu — biri aminoasit sanılmasın.',
+            en: 'A structure holds things that are not amino acids. XK2 here is a bound inhibitor, and the ligand tab says what it is. Not every three-letter code is a residue: CSO is oxidised cysteine, HOH is water, SO4 is sulfate left from the crystallisation buffer. That is why ligands are listed separately — so none of them is mistaken for a residue.' }
+        },
+        {
+          run: async () => { selectTab('iface'); },
+          text: {
+            tr: 'Arayüz listesinden bir satıra dokununca o kalıntı seçilir ve kamera oraya gider. Bir komplekste mutasyonun bağlanmayı nasıl etkileyeceğine bakarken yapılacak ilk iş budur: mutasyonu arayüzde mi yoksa uzakta mı yaptığını görmek. Uzaktaki bir mutasyon bağlanmayı ancak dolaylı yoldan değiştirir, ve bu uygulama o dolaylı yolu hesaplamaz.',
+            en: 'Tapping a row in the interface list selects that residue and takes the camera there. When asking how a mutation changes binding in a complex, this is the first thing to do: see whether the mutation is at the interface or far from it. A distant mutation can only change binding indirectly, and this app does not compute that indirect route.' }
+        }
+      ]
+    },
+    {
+      id: 'fusion',
+      title: { tr: 'Füzyon noktası seçmek', en: 'Choosing a fusion point' },
+      blurb: { tr: 'Linker hangi bağa giriyor, ne kadar uzanıyor, ortak nereye sığıyor.',
+               en: 'Which bond the linker enters, how far it reaches, where the partner fits.' },
+      steps: [
+        {
+          run: async () => { await needStructure('adk'); selectTab('fuse'); },
+          text: {
+            tr: 'Füzyon sekmesi. Önce bir bağlayıcı seç: kitaplıkta esnek GS türevleri, XTEN, rijit (EAAAK) tekrarları ve proteazla kesilebilen diziler var. Seçtiğinde altında uzunluk çıkar. Dikkat: iki sayı var. "Tipik uzanım" rastgele yumak istatistiğinden gelen beklenen uç-uca mesafe; "azami" ise tamamen gerilmiş hali, 3,5 Å çarpı aminoasit sayısı. Gerçek bir linker azami boyunda durmaz, o yüzden kararı tipik olana göre vermek gerekir.',
+            en: 'The fusion tab. First choose a linker: the library has flexible GS variants, XTEN, rigid (EAAAK) repeats and protease-cleavable sequences. Its length appears below. Note there are two numbers. The typical reach is the expected end-to-end distance from random-coil statistics; the maximum is the fully stretched length, 3.5 Å per residue. A real linker does not sit at its maximum, so judge by the typical one.' },
+          check: () => { try { return !!(currentLinkerSeq() || '').trim(); } catch (_) { return false; } },
+          hint: { tr: 'Açılır listeden hazır bir bağlayıcı seçmek yeter.', en: 'Picking one from the drop-down list is enough.' }
+        },
+        {
+          run: async () => { selectTab('fuse'); },
+          text: {
+            tr: 'Şimdi önemli bir ayrım: füzyonda linker bir aminoasidin yan zincirine takılmaz. Zincir omurgadan devam eder, yani linker iki aminoasit arasındaki peptit bağına girer. Bu yüzden puan seçtiğin kalıntının değil, seçtiğin kavşağın ölçüsüdür, ve hangi bağı kastettiğini "seçili kalıntıdan sonra / önce" ile söylersin. Ölçünün ağırlıklı kısmı o bağın omurga atomlarının suya açıklığı; eşiği 403 kavşak üzerinde ölçtük.',
+            en: 'Now an important distinction: a fusion does not hang off a side chain. The chain continues through the backbone, so the linker is spliced into the peptide bond between two residues. The score therefore measures the junction, not the residue, and you say which bond you mean with "after / before the selected residue". The heaviest part of the measure is how open that bond\'s backbone atoms are to water; the threshold was measured over 403 junctions.' }
+        },
+        {
+          run: async () => { selectTab('fuse'); try { if (!$('fuSuggest').childElementCount) renderSuggestions(); } catch (_) { } },
+          text: {
+            tr: 'Öneri listesi açıldı. Buradaki puan bir ön puandır: ortak henüz yerleştirilmediği için linkerin kapatması gereken mesafe tahminle alınır. Ortağı getirip yerleştirdiğinde gerçek mesafe ölçülür ve puan genelde düşer. Bu düşüş hata değil, tahminin yerini ölçümün almasıdır.',
+            en: 'The suggestion list is open. The score here is a pre-score: with no partner placed, the distance the linker must cover is estimated. Once you fetch and place the partner, the real distance is measured and the score usually drops. That drop is not an error; it is a measurement replacing an estimate.' }
+        },
+        {
+          run: async () => { selectTab('fuse'); },
+          text: {
+            tr: 'Bir ortak getir. İnternet varsa arama kutusuna GFP, Cre ya da bir UniProt kodu yazabilirsin; yoksa "Çevrimdışı örnek" düğmesi 23 kDa\'luk hazır bir yapı yükler, ki GFP\'ye boyca yakındır. Sonra bir kavşak seçili haldeyken Yerleştir\'e bas.',
+            en: 'Fetch a partner. With a connection you can type GFP, Cre or a UniProt accession into the search box; without one, the offline example button loads a bundled 23 kDa structure, close to GFP in size. Then, with a junction selected, press Place.' },
+          check: () => !!(state.partner),
+          hint: { tr: '"Çevrimdışı örnek" düğmesi internet gerektirmez.', en: 'The offline example button needs no connection.' }
+        },
+        {
+          run: async () => { selectTab('fuse'); },
+          text: {
+            tr: 'Yerleştirme iki proteini katı cisim gibi alır, ortağı bağlantı yönüne çevirir ve çakışana kadar yaklaştırır. Çıkan mesafe, bu iki noktanın birbirine en fazla ne kadar yaklaşabileceğidir; linkerin kapatması gereken şey budur. Söylemediği şeyi de bilmek gerekir: bu bir kompleks tahmini değildir, füzyonun böyle katlanacağını iddia etmez. Sadece "bu linker bu mesafeyi kapatır mı" sorusuna geometrik bir cevaptır.',
+            en: 'Placement treats both proteins as rigid bodies, turns the partner to face the attachment direction and slides it in until they would overlap. The distance that comes out is the closest those two points can get, and that is what the linker has to cover. It is as important to know what this is not: it is not a predicted complex and claims nothing about how the fusion folds. It answers one geometric question — can this linker cover this distance.' }
+        }
+      ]
+    },
+    {
+      id: 'cleave',
+      title: { tr: 'Kesim bölgesine proteaz erişimi', en: 'Protease access to a cleavage site' },
+      blurb: { tr: 'Kesilebilir linker koyduk; enzim oraya gerçekten ulaşabiliyor mu.',
+               en: 'You put in a cleavable linker; can the enzyme actually get there.' },
+      steps: [
+        {
+          run: async () => { await needStructure('1hvr'); selectTab('cut'); },
+          text: {
+            tr: 'Kesilebilir bir linker tasarlarken dizinin doğru olması yetmez: proteazın o diziye fiziksel olarak ulaşması gerekir. Bir proteaz küçük bir molekül değildir; TEV proteazı yaklaşık 27 kDa, yani yarıçapı 20 Å civarında bir cisimdir. Su molekülünün girdiği her yere o giremez.',
+            en: 'Designing a cleavable linker is not only a matter of the right sequence: the protease has to physically reach it. A protease is not a small molecule; TEV is about 27 kDa, a body some 20 Å across. It cannot go everywhere a water molecule goes.' }
+        },
+        {
+          run: async () => {
+            selectTab('cut');
+            const ch = $('lkChain'); if (ch && ch.options.length) ch.value = ch.options[0].value;
+            if ($('lkFrom')) $('lkFrom').value = 45;
+            if ($('lkTo')) $('lkTo').value = 52;
+            try { if ($('lkShow')) $('lkShow').click(); } catch (_) { }
+          },
+          text: {
+            tr: 'HIV proteazının 45–52 aralığını işaretledim: bunlar "kapakçık" (flap) denen, aktif bölgenin üstünü kapatan kolların bulunduğu yer. Yapıda nerede olduğuna bak. Yüzeyde görünüyor, ama üstü örtülü.',
+            en: 'I have marked residues 45 to 52 of HIV protease: these are the flaps, the arms that close over the active site. Look at where they sit. They look superficial, but they are covered.' }
+        },
+        {
+          run: async () => { selectTab('cut'); try { if ($('lkGo')) $('lkGo').click(); } catch (_) { } },
+          text: {
+            tr: 'Hesabı çalıştırdım. Erişilebilirlik su probuyla değil, enzim boyunda bir probla ölçülüyor: 20 Å\'dan küçük enzimler için 5 Å, daha büyükleri için 12 Å. Ayrıca pencere boyunca ortalama değil ortanca alınıyor, çünkü ortalama kullanınca tek bir açık kalıntı kapalı bir bölgeyi kurtarıyordu. Sonuç: beş ölçünün hiçbiri olumlu çıkmıyor, özet \'erişim zayıf\' diyor. Alttaki proteaz tablosunda, bu bölgede tanıdığı dizi bulunan tek enzim olan tripsin için sonuç \'erişemez\'. Kapakçıklar kapalı konformasyonda aktif bölgeyi örttüğü için biyolojik olarak doğrusu da budur.',
+            en: 'I have run the calculation. Accessibility is measured not with a water probe but with one the size of the enzyme: 5 Å for enzymes under 20 Å, 12 Å above. And the median across the window is taken rather than the mean, because with a mean one open residue rescued a closed site. The result: none of the five measures comes out positive and the summary reads poor access. In the protease table below, trypsin — the only enzyme whose recognition sequence occurs in this stretch — comes out as unable to reach it. With the flaps closed over the active site, that is the biologically right answer.' }
+        },
+        {
+          run: async () => { selectTab('cut'); },
+          text: {
+            tr: 'Pratik sonuç: kesilebilir linkerı iki katlı alan arasına, açıkta ve esnek bir yere koymak gerekir — yani füzyon dersindeki kavşak puanının yüksek çıktığı yerlere. Yapının içine gömülmüş ya da üstü örtülü bir diziyi doğru yazmak işe yaramaz. Bir uyarı daha: AlphaFold modellerinde membran yoktur, bu yüzden CD63 gibi zar proteinlerinde transmembran sarmalları bu hesapta çözücüye açık görünür. Uygulama UniProt\'tan transmembran bilgisini çekip bunu ayrıca uyarır.',
+            en: 'The practical upshot: put a cleavable linker between two folded domains, somewhere open and flexible — the places where the junction score in the fusion lesson comes out high. Writing the right sequence into a buried or covered stretch achieves nothing. One more caution: an AlphaFold model has no membrane, so in a membrane protein such as CD63 the transmembrane helices read as solvent-exposed here. The app pulls the transmembrane annotation from UniProt and warns you separately.' }
+        }
+      ]
+    }
+  ];
+
+  /* ------------------------------------------------------------------ UI */
+
+  let cur = null, idx = 0, busyStep = false;
+
+  function bar() { return $('lessonBar'); }
+
+  function close() {
+    cur = null; idx = 0;
+    const b = bar(); if (b) { b.hidden = true; b.innerHTML = ''; }
+  }
+
+  function list() {
+    const box = $('lessonList'); if (!box) return;
+    box.innerHTML = '';
+    for (const L0 of LESSONS) {
+      const b = el('button', 'lessonpick');
+      b.innerHTML = '<b>' + S(L0.title) + '</b><br><span class="muted small">' + S(L0.blurb) + '</span>';
+      b.onclick = () => { $('lessonDlg').close(); start(L0.id); };
+      box.appendChild(b);
+    }
+  }
+
+  function start(id) {
+    cur = LESSONS.find((x) => x.id === id) || LESSONS[0];
+    idx = 0;
+    draw();
+  }
+
+  async function go(d) {
+    if (busyStep || !cur) return;
+    const next = idx + d;
+    if (next < 0) return;
+    if (next >= cur.steps.length) { close(); return; }
+    idx = next;
+    await draw();
+  }
+
+  async function draw() {
+    const b = bar(); if (!b || !cur) return;
+    const step = cur.steps[idx];
+    b.hidden = false;
+    b.innerHTML = '';
+    busyStep = true;
+    const head = el('div', 'lessonhead');
+    head.innerHTML = '<b>' + S(cur.title) + '</b> <span class="muted small">' +
+      (idx + 1) + ' / ' + cur.steps.length + '</span>';
+    const x = el('button', 'ghost sm', '✕');
+    x.onclick = close; x.title = S({ tr: 'Dersi kapat', en: 'Close the lesson' });
+    head.appendChild(x);
+    b.appendChild(head);
+    const body = el('p', 'lessontext', S(step.text));
+    b.appendChild(body);
+    const row = el('div', 'row gap lessonnav');
+    const back = el('button', 'ghost sm', S({ tr: '‹ Geri', en: '‹ Back' }));
+    back.disabled = idx === 0;
+    back.onclick = () => go(-1);
+    const fwd = el('button', 'sm', idx === cur.steps.length - 1
+      ? S({ tr: 'Bitir', en: 'Finish' }) : S({ tr: 'İleri ›', en: 'Next ›' }));
+    fwd.onclick = () => go(1);
+    row.appendChild(back); row.appendChild(fwd);
+    b.appendChild(row);
+
+    if (step.run) { try { await step.run(); } catch (e) { body.appendChild(el('span', 'muted small', ' (' + e.message + ')')); } }
+    busyStep = false;
+
+    // A step that asks something of the reader keeps Next shut until it is done.
+    if (step.check) {
+      const tick = () => {
+        let ok = false;
+        try { ok = !!step.check(); } catch (_) { ok = false; }
+        fwd.disabled = !ok;
+        if (!ok && !row.querySelector('.lessonhint')) {
+          const h = el('span', 'lessonhint muted small', S(step.hint || { tr: 'Bu adımı tamamla.', en: 'Complete this step.' }));
+          row.appendChild(h);
+        }
+        if (ok) { const h = row.querySelector('.lessonhint'); if (h) h.remove(); }
+        if (cur && cur.steps[idx] === step) setTimeout(tick, 400);
+      };
+      tick();
+    }
+  }
+
+  function relabel() { if (cur) draw(); list(); }
+
+  return { LESSONS: LESSONS, start: start, close: close, list: list, relabel: relabel,
+           open: () => { list(); $('lessonDlg').showModal(); } };
+})();
