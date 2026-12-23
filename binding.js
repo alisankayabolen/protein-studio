@@ -388,6 +388,7 @@ const BINDING = (function () {
         if (onProgress && (done % 4 === 0)) {
           onProgress(done, total);
           await new Promise((r) => setTimeout(r, 0));     // let the page breathe
+          if (opts.alive && !opts.alive()) return null;   // a newer scan took over
         }
       }
     }
@@ -403,7 +404,11 @@ const BINDING = (function () {
       if (!m) continue;
       m.score = m.bsa - 40 * m.clashPairs.size + 80 * m.saltPairs.size;
       exact.push({ pose: c.pose, m: m, hostSeed: c.hp.seed, partnerSeed: c.pp.seed });
-      if (onProgress) { onProgress(total, total, i + 1, take); await new Promise((r) => setTimeout(r, 0)); }
+      if (onProgress) {
+        onProgress(total, total, i + 1, take);
+        await new Promise((r) => setTimeout(r, 0));
+        if (opts.alive && !opts.alive()) return null;
+      }
     }
     if (!exact.length) return null;
     exact.sort((a, b) => b.m.score - a.m.score);
@@ -512,6 +517,10 @@ const BINDING = (function () {
     const lab = el('label', 'fld');
     const cb = document.createElement('input');
     cb.type = 'checkbox'; cb.id = 'dkThorough';
+    // the panel is rebuilt whenever a partner arrives, which used to throw
+    // this setting away between loading the partner and pressing scan
+    cb.checked = !!state.scanThorough;
+    cb.onchange = () => { state.scanThorough = cb.checked; };
     lab.appendChild(cb); lab.appendChild(el('span', null, t('scanThorough')));
     srow.appendChild(lab);
     box.appendChild(srow);
@@ -753,31 +762,45 @@ const BINDING = (function () {
   /* The scan's own panel: a button, a progress line, and the shortlist. Each
      row can be shown on the structure, so the candidates are looked at rather
      than read. */
+  let scanRun = 0;
   function runScan() {
     const pr = state.partner;
     const out = $('dkOut'); if (!out || !pr) return;
+    /* Starting a second scan while the first was still going left two of them
+       writing into the same panel: whichever finished last won, so a finer
+       scan's results could be replaced by the earlier, coarser ones. Each run
+       now carries a number and only the newest may draw. */
+    const mine = ++scanRun;
+    const sgo = $('dkScan');
+    if (sgo) { sgo.disabled = true; }
     out.innerHTML = '';
     const line = el('p', 'small', t('scanStarting'));
     out.appendChild(line);
     const chain = [...state.chains.keys()][0];
     const hostRes = state.res.order.filter((r) => r.isAA && r.chain === chain);
     const partnerRes = [...pr.res.map.values()].filter((r) => r.isAA);
-    const thorough = $('dkThorough') && $('dkThorough').checked;
+    const thorough = ($('dkThorough') && $('dkThorough').checked) || !!state.scanThorough;
     busy(true);
     const t0 = Date.now();
     scanSites(hostRes, pr, partnerRes,
-      thorough ? { seeds: 12, spins: 16, tilts: 5, exact: 12 } : { seeds: 8, spins: 12, tilts: 3, exact: 8 },
+      Object.assign({ alive: () => mine === scanRun },
+        thorough ? { seeds: 16, spins: 18, tilts: 5, exact: 14 } : { seeds: 8, spins: 12, tilts: 3, exact: 8 }),
       (done, total, ex, exTotal) => {
+        if (mine !== scanRun) return;
         line.textContent = ex
           ? t('scanMeasuring', ex, exTotal)
           : t('scanProgress', done, total);
       }
     ).then((r) => {
+      if (mine !== scanRun) return;            // a newer scan is in charge now
       busy(false);
+      if (sgo) sgo.disabled = false;
       if (!r) { out.innerHTML = ''; out.appendChild(el('p', 'warn', t('dockFailed'))); return; }
       drawScan(out, r, Math.round((Date.now() - t0) / 1000));
     }).catch((e) => {
+      if (mine !== scanRun) return;
       busy(false);
+      if (sgo) sgo.disabled = false;
       out.innerHTML = '';
       out.appendChild(el('p', 'warn', String(e.message)));
     });
@@ -814,9 +837,28 @@ const BINDING = (function () {
     // the restraints and the hand-off describe the top arrangement unless the
     // reader picks another row, so make that the one on offer straight away
     if (state.partner) state.partner.dock = r.list[0].m;
-    const top = r.list[0].m.bsa, second = r.list.length > 1 ? r.list[1].m.bsa : 0;
-    const spread = second ? (top - second) / top : 1;
-    out.appendChild(el('p', 'note', spread > 0.25 ? t('scanStandout') : t('scanFlat')));
+
+    /* Where does the list stop being interesting? Not necessarily after the
+       first row: a protein can have more than one real binding site, and a
+       scan that puts three arrangements well clear of the rest is saying
+       something different from one that puts a single arrangement clear. So
+       the biggest drop in the first few rows is found, rather than only
+       comparing first against second. */
+    const sc = r.list.map((x) => x.m.score);
+    let cut = 0, gap = 0;
+    for (let i = 0; i < Math.min(5, sc.length - 1); i++) {
+      const g = (sc[i] - sc[i + 1]) / Math.max(1, Math.abs(sc[0]));
+      if (g > gap) { gap = g; cut = i + 1; }
+    }
+    const standout = gap >= 0.2 ? cut : 0;
+    for (let i = 0; i < standout; i++) {
+      const tr = tb.rows[i + 1];
+      if (tr) tr.classList.add('standout');
+    }
+    out.appendChild(el('p', 'note',
+      standout === 0 ? t('scanFlat')
+        : standout === 1 ? t('scanStandout')
+          : t('scanStandoutN', standout)));
     out.appendChild(el('p', 'note', t('scanCaveat')));
     const hb = el('div');
     hb.id = 'handoffBox';
