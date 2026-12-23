@@ -267,7 +267,11 @@ function searchPoses(hostGridCA, hostSite, partner, partnerSite, opts) {
   const nH = hostSite.normal, anchorH = hostSite.anchor;
   const nP = partnerSite.normal, anchorP = partnerSite.anchor;
   const base = alignRotation(nP, V.mul(nH, -1));
-  const partnerCA = partner.atoms.filter((a) => a.name === 'CA').map((a) => a.xyz);
+  let partnerCA = partner.atoms.filter((a) => a.name === 'CA').map((a) => a.xyz);
+  // A blind scan runs this thousands of times, and the slide only needs enough
+  // points to find the contact, not every one.
+  const stride = Math.max(1, opts.stride || 1);
+  if (stride > 1) partnerCA = partnerCA.filter((_, i) => i % stride === 0);
   if (!partnerCA.length) return [];
   const seed = Math.abs(nH[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
   const perp = V.unit(V.cross(seed, nH));
@@ -285,11 +289,18 @@ function searchPoses(hostGridCA, hostSite, partner, partnerSite, opts) {
         return v;
       };
       const rotated = partnerCA.map(rot);
-      const ok = (d) => {
-        const off = V.add(anchorH, V.mul(nH, d));
-        for (const v of rotated) if (hostGridCA.near(V.add(off, v), CUT).length) return false;
-        return true;
-      };
+      const field = opts.field || null;
+      const ok = field
+        ? (d) => {
+            const ox = anchorH[0] + nH[0] * d, oy = anchorH[1] + nH[1] * d, oz = anchorH[2] + nH[2] * d;
+            for (const v of rotated) if (field.blocked(ox + v[0], oy + v[1], oz + v[2])) return false;
+            return true;
+          }
+        : (d) => {
+            const off = V.add(anchorH, V.mul(nH, d));
+            for (const v of rotated) if (hostGridCA.near(V.add(off, v), CUT).length) return false;
+            return true;
+          };
       let lo = 0, hi = 12;
       while (!ok(hi) && hi < 600) hi *= 1.6;
       if (hi >= 600) continue;
@@ -313,4 +324,71 @@ function siteFrame(residues, allXyz) {
   const body = centroidOf(allXyz);
   const v = V.sub(c, body);
   return { anchor: c, normal: V.norm(v) < 1e-6 ? [0, 0, 1] : V.unit(v) };
+}
+
+
+/* A voxel field over one molecule, built once and read millions of times.
+
+   A blind scan asks the same question over and over: is this point inside the
+   other protein, and how much of that protein is near it. Answering it with a
+   neighbour search allocates an array per call, and at a few million calls
+   that cost dominated everything else — a scan took three minutes. Here the
+   answers are painted into a grid once, by splatting each atom into the
+   voxels around it, after which every query is two integer multiplications
+   and an array read. */
+function occupancyField(points, spacing, rBlock, rTouch) {
+  spacing = spacing || 1.5;
+  let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const p of points) for (let k = 0; k < 3; k++) {
+    if (p[k] < lo[k]) lo[k] = p[k];
+    if (p[k] > hi[k]) hi[k] = p[k];
+  }
+  const pad = rTouch + spacing * 2;
+  for (let k = 0; k < 3; k++) { lo[k] -= pad; hi[k] += pad; }
+  const nx = Math.max(1, Math.ceil((hi[0] - lo[0]) / spacing));
+  const ny = Math.max(1, Math.ceil((hi[1] - lo[1]) / spacing));
+  const nz = Math.max(1, Math.ceil((hi[2] - lo[2]) / spacing));
+  const block = new Uint8Array(nx * ny * nz);
+  const touch = new Uint8Array(nx * ny * nz);
+  const idx = (i, j, k) => (i * ny + j) * nz + k;
+
+  const splat = (arr, r, inc) => {
+    const span = Math.ceil(r / spacing), r2 = r * r;
+    for (const p of points) {
+      const ci = Math.floor((p[0] - lo[0]) / spacing);
+      const cj = Math.floor((p[1] - lo[1]) / spacing);
+      const ck = Math.floor((p[2] - lo[2]) / spacing);
+      for (let i = Math.max(0, ci - span); i <= Math.min(nx - 1, ci + span); i++) {
+        const dx = lo[0] + (i + 0.5) * spacing - p[0];
+        for (let j = Math.max(0, cj - span); j <= Math.min(ny - 1, cj + span); j++) {
+          const dy = lo[1] + (j + 0.5) * spacing - p[1];
+          const d2xy = dx * dx + dy * dy;
+          if (d2xy > r2) continue;
+          for (let k = Math.max(0, ck - span); k <= Math.min(nz - 1, ck + span); k++) {
+            const dz = lo[2] + (k + 0.5) * spacing - p[2];
+            if (d2xy + dz * dz > r2) continue;
+            const n = idx(i, j, k);
+            if (inc) { if (arr[n] < 255) arr[n]++; } else arr[n] = 1;
+          }
+        }
+      }
+    }
+  };
+  splat(block, rBlock, false);
+  splat(touch, rTouch, true);
+
+  const at = (arr, x, y, z) => {
+    const i = ((x - lo[0]) / spacing) | 0;
+    if (i < 0 || i >= nx) return 0;
+    const j = ((y - lo[1]) / spacing) | 0;
+    if (j < 0 || j >= ny) return 0;
+    const k = ((z - lo[2]) / spacing) | 0;
+    if (k < 0 || k >= nz) return 0;
+    return arr[(i * ny + j) * nz + k];
+  };
+  return {
+    blocked: (x, y, z) => at(block, x, y, z) !== 0,
+    touch: (x, y, z) => at(touch, x, y, z),
+    voxels: nx * ny * nz
+  };
 }
