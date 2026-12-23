@@ -10,19 +10,74 @@
       byChain.get(h.res.chain).push(h);
     }
     const ii = el('p', 'small muted'); ii.innerHTML = term('interface', t('ifaceIntro')); b.appendChild(ii);
-    for (const [cid, list] of byChain) {
-      b.appendChild(el('h3', null, t('chainResidues', cid, list.length)));
+
+    /* Picking residues off this list used to pile them up with no way back:
+       every tap added one more and nothing took them off again. */
+    const bar = el('div', 'row wrap gap');
+    const clr = el('button', 'ghost sm', t('clearSel'));
+    clr.onclick = () => { clearSelection(); renderIface(); };
+    bar.appendChild(clr);
+    const all = el('button', 'ghost sm', t('selectAllIface'));
+    all.onclick = () => {
+      clearSelection();
+      for (const [, h] of state.iface) state.sel.push(h.res.key);
+      state.focus = state.sel[0] || null;
+      afterSelectionChange(state.focus);
+      renderIface();
+    };
+    bar.appendChild(all);
+    const again = el('button', 'ghost sm', t('recalcIface'));
+    again.onclick = () => {
+      state.iface = P.interfaceResidues(state.atoms.filter((a) => !a.het), state.grid, 5.0);
+      renderIface();
+      banner(t('ifaceRecalculated'));
+    };
+    bar.appendChild(again);
+    if (state.sel && state.sel.length) bar.appendChild(el('span', 'muted small', t('nSelected', state.sel.length)));
+    b.appendChild(bar);
+
+    /* Two chains make two sides of one interface, and each side is a
+       different set of residues. When the chains are copies of each other the
+       two lists are mirror images, so the second is folded away rather than
+       repeated. */
+    const ids = [...byChain.keys()];
+    const same = ids.length === 2 && sameSequence(ids[0], ids[1]);
+    ids.forEach((cid, i) => {
+      const list = byChain.get(cid);
+      const head = el('h3', null, t('chainResidues', moleculeName(cid, true), list.length));
+      b.appendChild(head);
+      if (same && i === 1) {
+        const note = el('p', 'muted small', t('mirrorSide', moleculeName(ids[0], true)));
+        b.appendChild(note);
+      }
       list.sort((a, c) => a.res.resi - c.res.resi);
       const tt = el('table', 'data');
+      if (same && i === 1) tt.hidden = true;
       tt.innerHTML = '<tr><th>' + t('residue') + '</th><th>' + t('nearest') + '</th><th>' + t('contacts') + '</th></tr>';
       for (const h of list) {
-        const tr = el('tr', 'click');
+        const on = state.sel && state.sel.indexOf(h.res.key) >= 0;
+        const tr = el('tr', 'click' + (on ? ' on' : ''));
         tr.innerHTML = '<td>' + h.res.resn + ' ' + h.res.resi + '</td><td>' + fmt(h.minD, 2) + ' Å</td><td>' + h.partners.size + '</td>';
-        tr.onclick = () => focusResidue(h.res.key);
+        // a tap adds, a second tap on the same row takes it off again
+        tr.onclick = () => { toggleResidue(h.res.key); renderIface(); };
         tt.appendChild(tr);
       }
       b.appendChild(tt);
-    }
+      if (same && i === 1) {
+        const show = el('button', 'ghost sm', t('showAnyway'));
+        show.onclick = () => { tt.hidden = !tt.hidden; show.textContent = tt.hidden ? t('showAnyway') : t('hideAgain'); };
+        b.appendChild(show);
+      }
+    });
+  }
+
+  // Do two chains carry the same sequence? Then they are copies and their
+  // interface lists mirror each other.
+  function sameSequence(a, b2) {
+    const seq = (cid) => (state.chains.get(cid) || []).filter((r) => r.isAA)
+      .map((r) => P.AA3to1[r.resn] || 'X').join('');
+    const sa = seq(a), sb = seq(b2);
+    return sa.length > 10 && sa === sb;
   }
 
   /* ------------------------------------------- cleavage-site accessibility */
@@ -212,6 +267,9 @@
     };
     $('fuRes').value = state.partner.first;
     renderSeq(); renderFusion();
+    // the binding tab is built from the partner, so it has to be rebuilt when
+    // one arrives; it used to wait until the tab was left and come back
+    if (typeof BINDING !== 'undefined') { try { BINDING.render(); } catch (_) { } }
     if (typeof SESSION !== 'undefined') SESSION.mark();
   }
 
