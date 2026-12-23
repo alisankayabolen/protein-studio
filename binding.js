@@ -287,6 +287,129 @@ const BINDING = (function () {
   }
 
 
+
+  /* ------------------------------------------------- scanning both surfaces */
+
+  /* Patches spread over a surface, to be tried against each other.
+
+     Exposure is judged by how crowded a residue's neighbourhood is rather
+     than by computing its accessible surface: the scan tries thousands of
+     arrangements and a full SASA for every residue first would cost more than
+     the search. The seeds are then chosen farthest-point: each new one is the
+     exposed residue furthest from those already taken, so a handful of patches
+     covers the whole surface instead of clustering in one open region. */
+  function surfacePatches(residues, grid, n) {
+    const aa = residues.filter((r) => r.isAA && r.atoms.CA);
+    if (!aa.length) return [];
+    const crowd = aa.map((r) => ({ r: r, c: grid.near(r.atoms.CA, 10).length }));
+    crowd.sort((a, b) => a.c - b.c);
+    const open = crowd.slice(0, Math.max(n * 4, Math.ceil(crowd.length * 0.45))).map((x) => x.r);
+    if (!open.length) return [];
+
+    const seeds = [open[0]];
+    while (seeds.length < Math.min(n, open.length)) {
+      let best = null, bestD = -1;
+      for (const r of open) {
+        if (seeds.indexOf(r) >= 0) continue;
+        let d = Infinity;
+        for (const s2 of seeds) d = Math.min(d, P.dist(r.atoms.CA, s2.atoms.CA));
+        if (d > bestD) { bestD = d; best = r; }
+      }
+      if (!best) break;
+      seeds.push(best);
+    }
+    return seeds.map((s2) => ({
+      seed: s2,
+      res: aa.filter((r) => P.dist(r.atoms.CA, s2.atoms.CA) <= 10)
+    })).filter((p2) => p2.res.length >= 3);
+  }
+
+  /* A scan with no site given.
+
+     Every patch on one surface is brought against every patch on the other and
+     the orientations around that pairing are tried, which is a coarse stand-in
+     for the six-dimensional search real docking does with Fourier methods. It
+     is coarser in every way: the sampling is sparse, both molecules are rigid,
+     and the ranking has no desolvation term, which is where a real scoring
+     function gets most of its discrimination. What comes out is a short list
+     of places worth looking at, not a prediction. */
+  async function scanSites(hostRes, partner, partnerRes, opts, onProgress) {
+    opts = opts || {};
+    const nSeeds = opts.seeds || 8, spins = opts.spins || 12, tilts = opts.tilts || 3;
+    const hostAtoms = [];
+    for (const r of hostRes) for (const a of r.list) hostAtoms.push(a);
+    const hostCA = hostAtoms.filter((a) => a.name === 'CA');
+    if (!hostCA.length) return null;
+    const gCA = new P.Grid(hostCA, 6);
+    const gHost = new P.Grid(hostAtoms, 8);
+    const gPart = new P.Grid(partner.atoms, 8);
+    // painted once; the search reads it a few million times
+    const field = occupancyField(hostCA.map((a) => a.xyz), 1.5, 5.2, 9);
+
+    const hostPatches = surfacePatches(hostRes, gHost, nSeeds);
+    const partPatches = surfacePatches(partnerRes, gPart, nSeeds);
+    if (!hostPatches.length || !partPatches.length) return null;
+
+    const pCA = partner.atoms.filter((a) => a.name === 'CA').map((a) => a.xyz);
+    const hostQ = chargedPoints(hostRes);
+    const gQ = hostQ.length ? new P.Grid(hostQ, 10) : null;
+    const pQ = chargedPoints(partnerRes);
+    const stride = pCA.length > 300 ? 3 : 2;
+
+    const cands = [];
+    let done = 0;
+    const total = hostPatches.length * partPatches.length;
+    for (const hp of hostPatches) {
+      const fH = siteFrame(hp.res, hostAtoms.map((a) => a.xyz));
+      for (const pp of partPatches) {
+        const fP = siteFrame(pp.res, partner.atoms.map((a) => a.xyz));
+        done++;
+        if (!fH || !fP) continue;
+        const poses = searchPoses(gCA, fH, partner, fP, { spins: spins, tilts: tilts, stride: stride, field: field });
+        let best = null;
+        for (const pose of poses) {
+          let touch = 0, clash = 0, good = 0, bad = 0;
+          for (let i = 0; i < pCA.length; i += stride) {
+            const q = pose.map(pCA[i]);
+            touch += field.touch(q[0], q[1], q[2]);
+            if (field.blocked(q[0], q[1], q[2])) clash++;
+          }
+          if (gQ) for (const c of pQ) {
+            const q = pose.map(c.xyz);
+            for (const i of gQ.near(q, 8)) {
+              const h = gQ.atoms[i];
+              if (h.q * c.q < 0) good++; else bad++;
+            }
+          }
+          const sc = touch * stride + 6 * (good - bad) - 20 * clash * stride;
+          if (!best || sc > best.cheap) best = { pose: pose, cheap: sc, hp: hp, pp: pp };
+        }
+        if (best) cands.push(best);
+        if (onProgress && (done % 4 === 0)) {
+          onProgress(done, total);
+          await new Promise((r) => setTimeout(r, 0));     // let the page breathe
+        }
+      }
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => b.cheap - a.cheap);
+
+    const exact = [];
+    const take = Math.min(opts.exact || 10, cands.length);
+    for (let i = 0; i < take; i++) {
+      const c = cands[i];
+      const moved = movedResidues(partnerRes, c.pose);
+      const m = measureSets(hostRes, moved, hostName(), partnerName());
+      if (!m) continue;
+      m.score = m.bsa - 40 * m.clashPairs.size + 80 * m.saltPairs.size;
+      exact.push({ pose: c.pose, m: m, hostSeed: c.hp.seed, partnerSeed: c.pp.seed });
+      if (onProgress) { onProgress(total, total, i + 1, take); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    if (!exact.length) return null;
+    exact.sort((a, b) => b.m.score - a.m.score);
+    return { list: exact, tried: cands.length, patches: [hostPatches.length, partPatches.length] };
+  }
+
   /* ------------------------------------------------------------------ UI */
   /* The rough-placing panel. It appears only when a partner has been fetched
      in the Fusion tab, because without a second molecule there is nothing to
@@ -378,6 +501,20 @@ const BINDING = (function () {
     go.id = 'dkGo';
     go.onclick = () => runDock();
     box.appendChild(go);
+
+    box.appendChild(el('h3', null, t('scanTitle')));
+    box.appendChild(el('p', 'muted small', t('scanWhat')));
+    const srow = el('div', 'row wrap gap');
+    const sgo = el('button', 'ghost', t('scanGo'));
+    sgo.id = 'dkScan';
+    sgo.onclick = () => runScan();
+    srow.appendChild(sgo);
+    const lab = el('label', 'fld');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.id = 'dkThorough';
+    lab.appendChild(cb); lab.appendChild(el('span', null, t('scanThorough')));
+    srow.appendChild(lab);
+    box.appendChild(srow);
     box.appendChild(el('p', 'muted small', t('dockSiteHelp', pr.label || '', pr.first + '–' + pr.last)));
     box.appendChild(el('div', null)).id = 'dkOut';
   }
@@ -506,6 +643,7 @@ const BINDING = (function () {
   };
   const partnerName = () => {
     const pr = state.partner; if (!pr) return t('partnerLbl');
+    if (pr.short) return pr.short;
     const l = pr.label || '';
     const dash = l.indexOf(' — ');
     const short = dash > 0 ? l.slice(0, dash) : l;
@@ -609,6 +747,183 @@ const BINDING = (function () {
     };
     row.appendChild(b);
     box.appendChild(row);
+  }
+
+
+  /* The scan's own panel: a button, a progress line, and the shortlist. Each
+     row can be shown on the structure, so the candidates are looked at rather
+     than read. */
+  function runScan() {
+    const pr = state.partner;
+    const out = $('dkOut'); if (!out || !pr) return;
+    out.innerHTML = '';
+    const line = el('p', 'small', t('scanStarting'));
+    out.appendChild(line);
+    const chain = [...state.chains.keys()][0];
+    const hostRes = state.res.order.filter((r) => r.isAA && r.chain === chain);
+    const partnerRes = [...pr.res.map.values()].filter((r) => r.isAA);
+    const thorough = $('dkThorough') && $('dkThorough').checked;
+    busy(true);
+    const t0 = Date.now();
+    scanSites(hostRes, pr, partnerRes,
+      thorough ? { seeds: 12, spins: 16, tilts: 5, exact: 12 } : { seeds: 8, spins: 12, tilts: 3, exact: 8 },
+      (done, total, ex, exTotal) => {
+        line.textContent = ex
+          ? t('scanMeasuring', ex, exTotal)
+          : t('scanProgress', done, total);
+      }
+    ).then((r) => {
+      busy(false);
+      if (!r) { out.innerHTML = ''; out.appendChild(el('p', 'warn', t('dockFailed'))); return; }
+      drawScan(out, r, Math.round((Date.now() - t0) / 1000));
+    }).catch((e) => {
+      busy(false);
+      out.innerHTML = '';
+      out.appendChild(el('p', 'warn', String(e.message)));
+    });
+  }
+
+  function drawScan(out, r, secs) {
+    out.innerHTML = '';
+    out.appendChild(el('p', 'small',
+      t('scanDone', r.patches[0], r.patches[1], r.tried, r.list.length, secs)));
+    const tb = el('table', 'data');
+    tb.innerHTML = '<tr><th>#</th><th>' + t('bsaLbl') + '</th><th>' + t('saltBridges') +
+      '</th><th>' + t('ifaceClashes') + '</th><th>' + t('whereLbl') + '</th></tr>';
+    r.list.forEach((x, i) => {
+      const tr = el('tr', 'click');
+      tr.innerHTML = '<td>' + (i + 1) + '</td><td>' + fmt0(x.m.bsa) + ' Å²</td>' +
+        '<td>' + x.m.saltPairs.size + '</td><td>' + x.m.clashPairs.size + '</td>' +
+        '<td class="muted small">' + x.hostSeed.resn + x.hostSeed.resi + ' / ' +
+        x.partnerSeed.resn + x.partnerSeed.resi + '</td>';
+      tr.onclick = () => {
+        state.partner.pose = x.pose;
+        state.partner.dock = x.m;
+        try { drawPartner(); } catch (_) { }
+        clearContacts();
+        drawContacts(x.m);
+        banner(t('scanShowing', i + 1, fmt0(x.m.bsa)));
+        const hb = $('handoffBox');
+        if (hb) { hb.innerHTML = ''; handoff(hb); }
+      };
+      tb.appendChild(tr);
+    });
+    out.appendChild(tb);
+
+    // whether anything actually stood out, or the list is a flat field
+    // the restraints and the hand-off describe the top arrangement unless the
+    // reader picks another row, so make that the one on offer straight away
+    if (state.partner) state.partner.dock = r.list[0].m;
+    const top = r.list[0].m.bsa, second = r.list.length > 1 ? r.list[1].m.bsa : 0;
+    const spread = second ? (top - second) / top : 1;
+    out.appendChild(el('p', 'note', spread > 0.25 ? t('scanStandout') : t('scanFlat')));
+    out.appendChild(el('p', 'note', t('scanCaveat')));
+    const hb = el('div');
+    hb.id = 'handoffBox';
+    out.appendChild(hb);
+    handoff(hb);
+  }
+
+  /* Handing the question to something that can really answer it.
+
+     Everything a real docking server needs is already here: the two
+     structures, and the residues this app thinks matter. Rather than describe
+     that, the panel writes the files and the restraint lists out ready to
+     paste, so the step from here to HADDOCK or ClusPro is a download and an
+     upload, not an afternoon of reformatting. */
+  function handoff(box) {
+    const pr = state.partner;
+    box.appendChild(el('h3', null, t('handoffTitle')));
+    box.appendChild(el('p', 'muted small', t('handoffWhy')));
+
+    const row = el('div', 'row wrap gap');
+    const dl = (name, text, label) => {
+      const b = el('button', 'ghost sm', label);
+      b.onclick = () => {
+        const blob = new Blob([text], { type: 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      };
+      row.appendChild(b);
+    };
+    const hostChain = [...state.chains.keys()][0];
+    const safe = (x, fallback) => {
+      const v = String(x || '').trim().split(/[\s,]+/)[0].replace(/[^A-Za-z0-9_-]/g, '');
+      return v || fallback;
+    };
+    const hostName2 = safe(hostShortName(), 'protein');
+    const partName = safe(partnerName(), 'partner');
+    dl(hostName2 + '.pdb', toPDB(state.atoms.filter((a) => a.chain === hostChain)), t('dlHostPdb', hostName2));
+    if (pr) dl(partName + '.pdb', toPDB(pr.atoms), t('dlPartnerPdb', partName));
+
+    // the residues to hand over as restraints, from whatever is on screen
+    const act = activeResidues();
+    if (act.host.length) {
+      const b = el('button', 'ghost sm', t('copyRestraints'));
+      b.onclick = () => {
+        const txt = t('restraintHost', hostName2) + '\n' + act.host.join(',') + '\n\n' +
+                    t('restraintPartner', partName) + '\n' + act.partner.join(',');
+        copyText(txt, b);
+      };
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+    if (act.host.length) {
+      box.appendChild(el('p', 'muted small',
+        t('restraintSummary', act.host.length, act.partner.length)));
+    }
+
+    const links = el('p', 'small');
+    links.innerHTML =
+      '<a href="https://wenmr.science.uu.nl/haddock2.4/" target="_blank" rel="noopener">HADDOCK 2.4</a>' +
+      ' <span class="muted">' + t('haddockNote') + '</span><br>' +
+      '<a href="https://cluspro.bu.edu/" target="_blank" rel="noopener">ClusPro</a>' +
+      ' <span class="muted">' + t('clusproNote') + '</span><br>' +
+      '<a href="https://alphafoldserver.com/" target="_blank" rel="noopener">AlphaFold Server</a>' +
+      ' <span class="muted">' + t('afServerNote') + '</span>';
+    box.appendChild(links);
+  }
+
+  // Which residues to offer as restraints: the interface of the arrangement on
+  // screen if there is one, else the patches that were named.
+  function activeResidues() {
+    const m = (state.partner && state.partner.dock) || null;
+    if (m && m.share) {
+      const host = [], partner = [];
+      for (const x of m.share.slice(0, 40)) (x.side === 'A' ? host : partner).push(x.r.resi);
+      return { host: [...new Set(host)].sort((a, b) => a - b),
+               partner: [...new Set(partner)].sort((a, b) => a - b) };
+    }
+    const hr = $('dkHostA') && parseInt($('dkHostA').value, 10);
+    const hr2 = $('dkHostB') && parseInt($('dkHostB').value, 10);
+    const pa = $('dkPartA') && parseInt($('dkPartA').value, 10);
+    const pb = $('dkPartB') && parseInt($('dkPartB').value, 10);
+    const span = (a, b) => {
+      if (!isFinite(a) || !isFinite(b)) return [];
+      const out = [];
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) out.push(i);
+      return out;
+    };
+    return { host: span(hr, hr2), partner: span(pa, pb) };
+  }
+
+  function copyText(txt, btn) {
+    const done = () => {
+      const was = btn.textContent;
+      btn.textContent = t('copied');
+      setTimeout(() => { btn.textContent = was; }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done, () => fallback());
+    } else fallback();
+    function fallback() {
+      const ta = document.createElement('textarea');
+      ta.value = txt; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (_) { }
+      ta.remove();
+    }
   }
 
   function render() {
@@ -817,6 +1132,7 @@ const BINDING = (function () {
     findComplexes: findComplexes, classifyEntry: classifyEntry,
     resolveAccession: resolveAccession,
     render: render, compute: compute, findWith: findWith, dock: dock, runDock: runDock,
+    scanSites: scanSites, runScan: runScan,
     drawContacts: drawContacts, clearContacts: clearContacts
   };
 })();
