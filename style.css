@@ -342,3 +342,5 @@ body.lesson-on #viewerWrap{min-height:200px}
   padding:8px 14px; border-bottom:1px solid var(--line); background:var(--soft)}
 .resumebar[hidden]{display:none !important}
 .resumetext{flex:1 1 auto; min-width:140px; font-size:13px}
+tr.standout td{background:color-mix(in srgb, var(--accent) 12%, transparent)}
+tr.standout td:first-child{font-weight:600}
