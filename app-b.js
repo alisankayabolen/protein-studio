@@ -181,7 +181,7 @@
   // else its accession.
   function hostShortName() {
     const ids = state.chains ? [...state.chains.keys()] : [];
-    const names = [...new Set(ids.map((c) => moleculeName(c, false)).filter((x) => x && x !== c))];
+    const names = [...new Set(ids.map((c) => moleculeName(c, false)))].filter((x) => x && ids.indexOf(x) < 0);
     if (names.length === 1 && names[0] !== ids[0]) return names[0];
     if (state.annot && state.annot.gene) return state.annot.gene;
     return (state.meta && state.meta.accession) || t('loadedStructure');
